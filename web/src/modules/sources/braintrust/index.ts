@@ -8,7 +8,7 @@ import { SourceError, type Collected, type PageSourceSettings } from "../types";
 
 // Braintrust (plan step 8d-3, D3; a new source, no old reader): the public app.usebraintrust.com/jobs page (`/jobs/` answers 308 since 2026-11-29),
 // the latest 20 jobs, rendered by the browser tier (tier 3; 8d-2 from the VM: 20 job links). The render waits
-// for the first job link that opens a job (the pagination links `/jobs/?page=n` are drawn without the list).
+// for the first card's "View job" link (`data-view-job`, the redesign seen 2026-12-12).
 // Detail pages are not read, so the description stays unknown (D8).
 //
 // The page has no stable card markup (generated class names), so a job is found by its links: every
@@ -16,7 +16,8 @@ import { SourceError, type Collected, type PageSourceSettings } from "../types";
 // are only this job's plus at most one employer link: any other link is page chrome or another job, and a
 // second employer link is the next card (a job shown twice is two cards, the last one kept).
 // Identity is the number. Title is the first such link's text other than
-// the "View job" button; the company is the employer link's `title`.
+// the "View job" button; the company is the employer link's text; roles are the role tag's `title` (the skill
+// tags after it are not roles).
 // A job is set aside when its title is missing. The page fails the source when it has no job link, or
 // more than 200 jobs. The pay line (a paragraph with a currency symbol before a number) is evidence only,
 // budget stays unknown; the engagement type is read from a closed list. Locations are free text (a country
@@ -31,7 +32,7 @@ const HOST = "app.usebraintrust.com";
 const JOB = /^\/jobs\/([1-9][0-9]{0,15})\/?$/;
 const EMPLOYER = /^\/employers\/[0-9]+\/?$/;
 /** The job link the render waits for: one that opens a job, not a pagination link. */
-export const WAIT_FOR = 'a[target="_blank"][href^="/jobs/"]';
+export const WAIT_FOR = 'a[data-view-job][href^="/jobs/"]';
 
 export const BRAINTRUST_SETTINGS: Omit<PageSourceSettings, "order"> = {
   opportunityType: "job",
@@ -84,10 +85,10 @@ export function normalizeJob({ id, card, $ }: Job): JobInput {
   const texts = card.find("div,span").toArray().map((e) => $(e).text().trim());
   const pay = card.find("p").toArray().map((p) => $(p).text().trim()).find((t) => PAY.test(t)) ?? null;
   return parseJobInput({
-    external_id: id, title, company: optionalText(card.find('a[href^="/employers/"] [title]').first().attr("title")), url, canonical_url: url,
+    external_id: id, title, company: optionalText(card.find('a[href^="/employers/"]').first().text()), url, canonical_url: url,
     location: null, kind: lookup(KIND, texts.find((t) => Object.hasOwn(KIND, t)) ?? null),
     compensation_evidence: pay, complete: false,
-    extra: { roles: card.find("span[title]").not('a[href^="/employers/"] *').toArray().map((s) => $(s).attr("title")) },
+    extra: { roles: card.find("[data-role-tag] [title]").toArray().map((s) => $(s).attr("title")) },
   });
 }
 
