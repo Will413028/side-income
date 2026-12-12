@@ -23,6 +23,10 @@ describeOnePageSource({
 });
 
 describe("braintrust", () => {
+  it("reads the list at /jobs, which the site serves itself (the /jobs/ form answers 308, measured 2026-12-12)", () => {
+    expect(INDEX).toBe("https://app.usebraintrust.com/jobs");
+  });
+
   it("reads each job's own card: title, company, type, pay as evidence, role", () => {
     const got = parseIndex(page([job(1), job(2, { company: "Plaid", type: "Full-time", pay: "$45k – 50k/yr", role: "Finance" })])).map(normalizeJob);
     expect(got.map((l) => [l.external_id, l.url, l.title, l.company, l.kind, l.compensation_evidence, l.extra.roles])).toEqual([
