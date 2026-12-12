@@ -148,6 +148,9 @@ describe("kaggle pages", () => {
       const course = await scan(serving({ ...site(), [detailUrl("example-bowl")]: `<h1>${h1}</h1><p>Learn about evaluation in five days.</p>` }));
       expect([course.listings.map((l) => l.external_id), course.rejected, course.examined]).toEqual([["example-agent"], 0, 1]);
     }
+    // More such pages than half of those rendered is a layout or render change, not courses: the run fails.
+    const both = { ...site(), [detailUrl("example-agent")]: "<h1>Example Agent Competition</h1><p>Loading</p>", [detailUrl("example-bowl")]: "<h1>Example Bowl</h1><p>Loading</p>" };
+    await expect(scan(serving(both))).rejects.toThrow(/2 of 2 pages show neither/);
   });
 
   it("sets aside a page that does not render, and fails the run on the check page or a refusal", async () => {

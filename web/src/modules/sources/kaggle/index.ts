@@ -181,7 +181,7 @@ export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: 
   // overwrite a stored one); the read is then truncated.
   const read = open.slice(0, MAX_DETAILS);
   const listings: ContestInput[] = [];
-  let rejected = 0, examined = 0, rendered = 0, standard = 0;
+  let rejected = 0, examined = 0, rendered = 0, standard = 0, courses = 0;
   for (const c of read) {
     examined++;
     try {
@@ -190,12 +190,14 @@ export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: 
       if (detail.standard || detail.deadline) standard++;
       // Every competition page shows its `Close` field: a page with neither it nor a deadline is not one.
       // Headed by the card's own title it is that card's page in another layout (a course listed with
-      // `… to go`, measured on the VM 2026-12-12) and is left out like a closed page; it still counts as
-      // rendered, so pages that all lose both fields fail the check below rather than read nothing.
+      // `… to go`, measured on the VM 2026-12-12) and is left out like a closed page, counted: more such
+      // pages than half of those rendered is a layout or render change (a heading drawn before the rest),
+      // which fails the run below rather than leaving competitions out unseen.
       // Otherwise it is a check page the title pattern does not know, so the source is blocked.
       if (detail.open === null && !detail.deadline) {
         if (detail.title !== null && squash(detail.title) === squash(c.title)) {
           examined--;
+          courses++;
           continue;
         }
         throw new AccessChallenge("kaggle: a page that is not a competition page");
@@ -221,6 +223,7 @@ export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: 
   }
   // No page with Kaggle's own timeline label or any read deadline means the page layout (or its render)
   // changed: fail the run rather than store every competition without its deadline.
+  if (courses * 2 > rendered) throw new SourceError(`kaggle: ${courses} of ${rendered} pages show neither a close field nor a deadline`);
   if (rendered > 0 && standard === 0) throw new SourceError("kaggle: no detail page shows a final submission deadline");
   return { seen: open.length, listings, truncated: open.length > MAX_DETAILS, rejected, examined };
 }
