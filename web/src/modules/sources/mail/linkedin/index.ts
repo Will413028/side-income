@@ -5,7 +5,8 @@ import { reject } from "../reasons";
 import type { MailSourceSettings } from "../../types";
 
 // LinkedIn: the English job alert's text part, read as observed (old collection/linkedin_mail.py,
-// web/src/modules/collection/mail/linkedin.ts at ce1254d). The alert names itself on its first line. The
+// web/src/modules/collection/mail/linkedin.ts at ce1254d). The alert names itself on its first line (or, since
+// 2026-12-10, greets and then names the first job and the alert on its second, GREETING and HIRING below). The
 // older template then has a count line (「N new jobs match your preferences.」); the one seen since 2026-10
 // (structure-only diagnostic on the VM, 2026-11-17) has none and starts the first card right away. A
 // second line worded like a count line but not exactly one is still refused. Cards: three to ten lines
@@ -16,6 +17,12 @@ import type { MailSourceSettings } from "../../types";
 
 export const SENDER = "jobalerts-noreply@linkedin.com";
 const ALERT = /^(?:(?:New|[1-9][0-9]{0,3} new) jobs match your preferences\.|A new job matches your preferences\.)$/u;
+/**
+ * The template seen since 2026-12-10 (structure read on the VM 2026-12-12): a greeting, then
+ * 「<company> is hiring for a <title> role. This is based on your alert for “<alert>”.」, then the cards.
+ */
+const GREETING = /^Hi [^\n]{1,200},$/u;
+const HIRING = /^[^\n]{1,500} is hiring for an? [^\n]{1,500} role\. This is based on your alert for “[^\n]{1,500}”\.$/u;
 /** A second line worded as the count line (or the old 「Recommended content for you」 heading), well formed or not. */
 const COUNT_LIKE = /^(?:\S+ )?new jobs? match|^a new job match|^recommended content for you/iu;
 // English only, as the old LinkedIn parser had it (no 全職: the alerts are English).
@@ -60,6 +67,10 @@ export function parseLinkedin(message: MailMessage): JobInput[] {
   if (isAdministrativeNotice(message.subject)) return [];
   if (message.isHtml) reject("linkedin_unsupported");
   const lines = message.body.split(LINE_BREAK).map(pyStrip).filter(Boolean);
+  if (lines.length >= 2 && GREETING.test(lines[0])) {
+    if (!HIRING.test(lines[1])) reject("linkedin_template");
+    return cards(lines, 2);
+  }
   if (lines.length < 2 || !lines[0].startsWith("Your job alert for ")) reject("linkedin_template");
   const counted = ALERT.test(lines[1]);
   if (!counted && COUNT_LIKE.test(lines[1])) reject("linkedin_template");
@@ -68,6 +79,11 @@ export function parseLinkedin(message: MailMessage): JobInput[] {
     if (!manageAlerts(lines[start].slice("Manage alerts: ".length))) reject("linkedin_manage_link");
     start++;
   }
+  return cards(lines, start);
+}
+
+/** The cards from line `start` until 「See all jobs on LinkedIn:」. */
+function cards(lines: string[], start: number): JobInput[] {
   const jobs = new Map<string, JobInput>();
   let card: string[] = [];
   for (const line of lines.slice(start)) {
