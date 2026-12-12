@@ -79,7 +79,7 @@ export const SOURCES: readonly SourceSettings[] = [
   { ...ARC_SETTINGS, order: 260 },
   { ...WEB3CAREER_SETTINGS, order: 270 },
   { ...WELLFOUND_SETTINGS, order: 280 },
-  { ...REMOTECOM_SETTINGS, order: 290 },
+  { ...REMOTECOM_SETTINGS, order: 290, disabled: "the board lists no jobs: /jobs/all totalCount 0 and its empty state, every read since 2026-12-02" },
   { ...YCJOBS_SETTINGS, order: 300 },
   // Plan step 8c: the first tier-2 (browser_like) source. Disabled 2026-11-17: from the VM, Akamai answers
   // impit's Firefox fingerprint with 403 and its Chrome one with a challenge, while curl_cffi passes from

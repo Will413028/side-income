@@ -14,7 +14,7 @@ describe("source catalog", () => {
   });
 
   it("disables only the sources with a lasting block, each with its reason", () => {
-    expect(SOURCES.filter((s) => s.disabled).map((s) => s.name)).toEqual(["remoteco"]);
+    expect(SOURCES.filter((s) => s.disabled).map((s) => s.name)).toEqual(["remotecom", "remoteco"]);
   });
 
   it("reads every source plain except the ones a plain request cannot read (spikes.md §2, plan step 8)", () => {
