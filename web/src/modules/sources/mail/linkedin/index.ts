@@ -67,14 +67,18 @@ export function parseLinkedin(message: MailMessage): JobInput[] {
   if (isAdministrativeNotice(message.subject)) return [];
   if (message.isHtml) reject("linkedin_unsupported");
   const lines = message.body.split(LINE_BREAK).map(pyStrip).filter(Boolean);
+  let start: number;
   if (lines.length >= 2 && GREETING.test(lines[0])) {
     if (!HIRING.test(lines[1])) reject("linkedin_template");
-    return cards(lines, 2);
+    // A heading where the first card's title belongs (a count line or the older first line) is not a card.
+    if (lines.length > 2 && (ALERT.test(lines[2]) || COUNT_LIKE.test(lines[2]) || lines[2].startsWith("Your job alert for "))) reject("linkedin_template");
+    start = 2;
+  } else {
+    if (lines.length < 2 || !lines[0].startsWith("Your job alert for ")) reject("linkedin_template");
+    const counted = ALERT.test(lines[1]);
+    if (!counted && COUNT_LIKE.test(lines[1])) reject("linkedin_template");
+    start = counted ? 2 : 1;
   }
-  if (lines.length < 2 || !lines[0].startsWith("Your job alert for ")) reject("linkedin_template");
-  const counted = ALERT.test(lines[1]);
-  if (!counted && COUNT_LIKE.test(lines[1])) reject("linkedin_template");
-  let start = counted ? 2 : 1;
   if (lines.length > start && lines[start].startsWith("Manage alerts: ")) {
     if (!manageAlerts(lines[start].slice("Manage alerts: ".length))) reject("linkedin_manage_link");
     start++;

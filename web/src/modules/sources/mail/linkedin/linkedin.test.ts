@@ -61,6 +61,13 @@ describe("linkedin alert", () => {
     for (const bad of ["Hi Alex,\nContract Backend Engineer (Remote)\n", "Hi Alex,\nExample Co wants you for a role.\n", "Hello Alex,\nExample Co is hiring for a Contract Backend Engineer (Remote) role. This is based on your alert for “backend”.\n"]) {
       expect(outcome(text(TEXT.replace("Your job alert for backend in Asia\nNew jobs match your preferences.\n", bad))).reason, bad).toBe("linkedin_template");
     }
+    // A heading where the first title belongs is refused, not read as a card; a manage link there is checked as one.
+    for (const line of ["3 new jobs match your preferences.", "New jobs match your preferences.", "Your job alert for backend in Asia"]) {
+      expect(outcome(text(TEXT.replace("Your job alert for backend in Asia\nNew jobs match your preferences.\n", `${head}${line}\n`))).reason, line).toBe("linkedin_template");
+    }
+    const manage = (url: string) => outcome(text(TEXT.replace("Your job alert for backend in Asia\nNew jobs match your preferences.\n", `${head}Manage alerts: ${url}\n`)));
+    expect(manage("https://www.linkedin.com/comm/jobs/alerts").listings).toHaveLength(1);
+    expect(manage("https://evil.example/comm/jobs/alerts").reason).toBe("linkedin_manage_link");
   });
 
   it(`${cases.length} old messages give the expected listings or rejection`, () => {
