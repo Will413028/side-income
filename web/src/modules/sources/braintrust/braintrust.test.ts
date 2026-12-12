@@ -29,6 +29,14 @@ describe("braintrust", () => {
   it("waits for an element every card shows: its View job link", () => {
     const $ = load(new TextDecoder().decode(page([job(1), job(2)])));
     expect($(WAIT_FOR).toArray().map((a) => $(a).attr("href"))).toEqual(["/jobs/18001", "/jobs/18002"]);
+    // A full link to the job is still the card's View job link.
+    const full = load(new TextDecoder().decode(page([job(1)])).replaceAll('href="/jobs/18001"', 'href="https://app.usebraintrust.com/jobs/18001"'));
+    expect(full(WAIT_FOR).length).toBe(1);
+  });
+
+  it("reads the role from the role tag, its title on the tag itself or inside it, never from the skill tags", () => {
+    const own = new TextDecoder().decode(page([job(1)])).replace('<span data-role-tag><svg></svg><span title="Design">Design</span></span>', '<span data-role-tag title="Design">Design</span>');
+    expect(parseIndex(new TextEncoder().encode(own)).map(normalizeJob)[0].extra.roles).toEqual(["Design"]);
   });
 
   it("reads the list at /jobs, which the site serves itself (the /jobs/ form answers 308, measured 2026-12-12)", () => {

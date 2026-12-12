@@ -32,7 +32,7 @@ const HOST = "app.usebraintrust.com";
 const JOB = /^\/jobs\/([1-9][0-9]{0,15})\/?$/;
 const EMPLOYER = /^\/employers\/[0-9]+\/?$/;
 /** The job link the render waits for: one that opens a job, not a pagination link. */
-export const WAIT_FOR = 'a[data-view-job][href^="/jobs/"]';
+export const WAIT_FOR = "a[data-view-job]";
 
 export const BRAINTRUST_SETTINGS: Omit<PageSourceSettings, "order"> = {
   opportunityType: "job",
@@ -88,7 +88,7 @@ export function normalizeJob({ id, card, $ }: Job): JobInput {
     external_id: id, title, company: optionalText(card.find('a[href^="/employers/"]').first().text()), url, canonical_url: url,
     location: null, kind: lookup(KIND, texts.find((t) => Object.hasOwn(KIND, t)) ?? null),
     compensation_evidence: pay, complete: false,
-    extra: { roles: card.find("[data-role-tag] [title]").toArray().map((s) => $(s).attr("title")) },
+    extra: { roles: card.find("[data-role-tag][title], [data-role-tag] [title]").toArray().map((s) => $(s).attr("title")) },
   });
 }
 
