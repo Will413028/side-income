@@ -6,7 +6,7 @@ import { pageHtml, renderRequest } from "../shared/job-pages";
 import { setAside } from "../shared/set-aside";
 import { SourceError, type Collected, type PageSourceSettings } from "../types";
 
-// Braintrust (plan step 8d-3, D3; a new source, no old reader): the public app.usebraintrust.com/jobs/ page,
+// Braintrust (plan step 8d-3, D3; a new source, no old reader): the public app.usebraintrust.com/jobs page (`/jobs/` answers 308 since 2026-11-29),
 // the latest 20 jobs, rendered by the browser tier (tier 3; 8d-2 from the VM: 20 job links). The render waits
 // for the first job link that opens a job (the pagination links `/jobs/?page=n` are drawn without the list).
 // Detail pages are not read, so the description stays unknown (D8).
@@ -23,7 +23,7 @@ import { SourceError, type Collected, type PageSourceSettings } from "../types";
 // list, "+ 2 more"): Taiwan eligibility stays unknown. No rule of its own.
 
 const ORIGIN = "https://app.usebraintrust.com";
-export const INDEX = ORIGIN + "/jobs/";
+export const INDEX = ORIGIN + "/jobs";
 const MAX_JOBS = 200;
 /** A selection of rendered nodes (cheerio does not export its node type). */
 type Card = ReturnType<CheerioAPI>;
