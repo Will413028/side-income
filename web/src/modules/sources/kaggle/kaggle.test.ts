@@ -142,6 +142,10 @@ describe("kaggle pages", () => {
     expect([unread.listings.map((l) => l.external_id), unread.rejected, unread.examined]).toEqual([["example-agent"], 1, 2]);
     // Neither a Close field nor a deadline: not a competition page, so the source is blocked.
     await expect(scan(serving({ ...site(), [detailUrl("example-bowl")]: "<h1>Verify you are human</h1><p>nothing readable</p>" }))).rejects.toThrow(/not a competition page/);
+    // The card's own page without either, its heading the card's title (a course listed with `… to go`,
+    // measured on the VM 2026-12-12): that one page is set aside, the others are still read.
+    const course = await scan(serving({ ...site(), [detailUrl("example-bowl")]: "<h1>Example Bowl</h1><p>Learn about evaluation in five days.</p>" }));
+    expect([course.listings.map((l) => l.external_id), course.rejected, course.examined]).toEqual([["example-agent"], 1, 2]);
   });
 
   it("sets aside a page that does not render, and fails the run on the check page or a refusal", async () => {
