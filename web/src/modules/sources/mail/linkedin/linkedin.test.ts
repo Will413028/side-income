@@ -53,6 +53,23 @@ describe("linkedin alert", () => {
     expect(manage("https://evil.example/comm/jobs/alerts").reason).toBe("linkedin_manage_link");
   });
 
+  it("reads the template seen since 2026-12-10: a greeting and a hiring line, then the cards", () => {
+    const head = "Hi Alex,\nExample Co is hiring for a Contract Backend Engineer (Remote) role. This is based on your alert for “backend”.\n";
+    const got = outcome(text(TEXT.replace("Your job alert for backend in Asia\nNew jobs match your preferences.\n", head)));
+    expect(got.listings?.map((l) => [l.external_id, l.title, l.company, l.location])).toEqual([["1234", "Contract Backend Engineer (Remote)", "Example Co", "Singapore"]]);
+    // Only the two lines as observed: a greeting alone, or a hiring line in other words, is still refused.
+    for (const bad of ["Hi Alex,\nContract Backend Engineer (Remote)\n", "Hi Alex,\nExample Co wants you for a role.\n", "Hello Alex,\nExample Co is hiring for a Contract Backend Engineer (Remote) role. This is based on your alert for “backend”.\n"]) {
+      expect(outcome(text(TEXT.replace("Your job alert for backend in Asia\nNew jobs match your preferences.\n", bad))).reason, bad).toBe("linkedin_template");
+    }
+    // A heading where the first title belongs is refused, not read as a card; a manage link there is checked as one.
+    for (const line of ["3 new jobs match your preferences.", "New jobs match your preferences.", "Your job alert for backend in Asia"]) {
+      expect(outcome(text(TEXT.replace("Your job alert for backend in Asia\nNew jobs match your preferences.\n", `${head}${line}\n`))).reason, line).toBe("linkedin_template");
+    }
+    const manage = (url: string) => outcome(text(TEXT.replace("Your job alert for backend in Asia\nNew jobs match your preferences.\n", `${head}Manage alerts: ${url}\n`)));
+    expect(manage("https://www.linkedin.com/comm/jobs/alerts").listings).toHaveLength(1);
+    expect(manage("https://evil.example/comm/jobs/alerts").reason).toBe("linkedin_manage_link");
+  });
+
   it(`${cases.length} old messages give the expected listings or rejection`, () => {
     const wrong = cases.filter((c) => JSON.stringify(outcome(c.message)) !== JSON.stringify(c.expect)).map((c) => c.name);
     expect(wrong).toEqual([]);
