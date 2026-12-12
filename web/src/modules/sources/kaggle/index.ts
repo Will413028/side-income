@@ -19,7 +19,7 @@ import { SourceError, type Collected, type PageSourceSettings } from "../types";
 // not, and an open one is then stored with the deadline unknown. The page's `Close` field says
 // `N … to go` while it is open and a date once closed. A check page fails the source: on the list it has no
 // competition link (the render answers 422, shown as `browser_tier`), on a competition page it is caught by its
-// title (shared/job-pages.ts) or by having neither a `Close` field nor a deadline under a heading that is not the card's title (one under the card's own title, such as a course, is set aside as one page). These dates are text in the page, not times the browser renders, so the render's zone does
+// title (shared/job-pages.ts) or by having neither a `Close` field nor a deadline under a heading that is not the card's title (one under the card's own title, such as a course, is left out). These dates are text in the page, not times the browser renders, so the render's zone does
 // not matter (D16 applies to the browser tier's zone-free times only).
 
 export const ORIGIN = "https://www.kaggle.com";
@@ -131,6 +131,9 @@ function colonDeadline(text: string): ContestInput["deadline"] {
   return { kind: "instant", at: `${date}T${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}:00.000Z` };
 }
 
+/** Text compared across the list and a page: every run of whitespace, no-break spaces included, as one space. */
+const squash = (t: string) => t.replace(/\s+/g, " ").trim();
+
 export type Detail = { open: boolean | null; deadline: ContestInput["deadline"]; entry: string | null; title: string | null; host: string | null; standard: boolean };
 
 export function parseDetail(html: string): Detail {
@@ -187,10 +190,14 @@ export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: 
       if (detail.standard || detail.deadline) standard++;
       // Every competition page shows its `Close` field: a page with neither it nor a deadline is not one.
       // Headed by the card's own title it is that card's page in another layout (a course listed with
-      // `… to go`, measured on the VM 2026-12-12), set aside as one page; otherwise it is a check page the
-      // title pattern does not know, so the source is blocked.
+      // `… to go`, measured on the VM 2026-12-12) and is left out like a closed page; it still counts as
+      // rendered, so pages that all lose both fields fail the check below rather than read nothing.
+      // Otherwise it is a check page the title pattern does not know, so the source is blocked.
       if (detail.open === null && !detail.deadline) {
-        if (detail.title !== null && detail.title === c.title) throw new SourceError("kaggle: a card's page that is not a competition page");
+        if (detail.title !== null && squash(detail.title) === squash(c.title)) {
+          examined--;
+          continue;
+        }
         throw new AccessChallenge("kaggle: a page that is not a competition page");
       }
       // A page that shows itself closed is left out. An open community page (no Kaggle timeline label) whose
