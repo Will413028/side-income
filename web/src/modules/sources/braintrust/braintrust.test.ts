@@ -1,3 +1,4 @@
+import { load } from "cheerio";
 import { describe, expect, it } from "vitest";
 import { describeOnePageSource } from "../../../../tests/helpers/single-page-source";
 import { BRAINTRUST_SETTINGS, INDEX, normalizeJob, parseIndex, WAIT_FOR } from ".";
@@ -25,6 +26,11 @@ describeOnePageSource({
 });
 
 describe("braintrust", () => {
+  it("waits for an element every card shows: its View job link", () => {
+    const $ = load(new TextDecoder().decode(page([job(1), job(2)])));
+    expect($(WAIT_FOR).toArray().map((a) => $(a).attr("href"))).toEqual(["/jobs/18001", "/jobs/18002"]);
+  });
+
   it("reads the list at /jobs, which the site serves itself (the /jobs/ form answers 308, measured 2026-12-12)", () => {
     expect(INDEX).toBe("https://app.usebraintrust.com/jobs");
   });
