@@ -137,13 +137,19 @@ describe("unstop pages", () => {
     expect((await scan(serving(pages))).truncated).toBe(true);
   });
 
+  it("a total that changes between pages means an entry opened or closed and the pages shifted: not complete", async () => {
+    const pages = api(many(150));
+    pages[pageUrl(2)] = pages[pageUrl(2)].replace('"total":150', '"total":149');
+    expect((await scan(serving(pages))).truncated).toBe(true);
+  });
+
   it("sets aside one hackathon without its identity and keeps the others", async () => {
     const got = await scan(serving(api([hackathon(1), hackathon(2, { public_url: "../x" }), hackathon(3)])));
     expect([got.listings.map((l) => l.external_id), got.rejected, got.examined]).toEqual([["1", "3"], 1, 3]);
   });
 
-  it("refuses a page that is not JSON, has no list or no last page", async () => {
-    for (const body of ["<html>", JSON.stringify({ data: [] }), JSON.stringify({ data: { data: [] } }), JSON.stringify({ data: { last_page: "1", data: [] } })]) {
+  it("refuses a page that is not JSON, has no list, no last page or no total", async () => {
+    for (const body of ["<html>", JSON.stringify({ data: [] }), JSON.stringify({ data: { data: [] } }), JSON.stringify({ data: { last_page: "1", total: 0, data: [] } }), JSON.stringify({ data: { last_page: 1, data: [] } })]) {
       await expect(scan(serving({ [pageUrl(1)]: body }))).rejects.toThrow(/unstop/);
     }
   });

@@ -103,7 +103,7 @@ export function normalize(item: unknown): ContestInput {
 }
 
 /** One API page: its entries and the list's last page. */
-export function parsePage(body: Uint8Array): { entries: unknown[]; lastPage: number } {
+export function parsePage(body: Uint8Array): { entries: unknown[]; lastPage: number; total: number } {
   let data: unknown;
   try {
     data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
@@ -114,23 +114,29 @@ export function parsePage(body: Uint8Array): { entries: unknown[]; lastPage: num
   if (!isObject(page) || !Array.isArray(page.data) || page.data.length > PER_PAGE) throw new SourceError("unstop: invalid API envelope");
   const lastPage = page.last_page;
   if (typeof lastPage !== "number" || !Number.isSafeInteger(lastPage) || lastPage < 1) throw new SourceError("unstop: no last page");
-  return { entries: page.data, lastPage };
+  const total = page.total;
+  if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) throw new SourceError("unstop: no total");
+  return { entries: page.data, lastPage, total };
 }
 
 /**
  * Pages from 1 to the list's last page or the page cap; keeps each hackathon once by id, as last read.
- * `truncated` unless the read reached the last page, every page stated the same last page and no
- * hackathon was shown twice (one shown twice means the order shifted between pages).
+ * `truncated` unless the read reached the last page, every page stated the same last page and the same
+ * total, and no hackathon was shown twice. `total` itself is not matched to the count read (it states a few
+ * more than any read returns), but it changes when a hackathon opens or closes between two page requests,
+ * which shifts the pages and can hide one entry without showing another twice.
  */
 export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: ContestInput[]; truncated: boolean; rejected: number; examined: number }> {
   const contests = new Map<string, ContestInput>();
   const ids = new Set<unknown>();
   const lastPages = new Set<number>();
+  const totals = new Set<number>();
   let seen = 0, rejected = 0, examined = 0, reached = false;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const r = await fetcher.get({ url: pageUrl(page), maxBytes: MAX_BYTES, timeoutMs: 25_000, headers: { "User-Agent": USER_AGENT, Accept: "application/json" } });
     const p = parsePage(r.body);
     lastPages.add(p.lastPage);
+    totals.add(p.total);
     const hackathons = p.entries.filter((e) => isObject(e) && e.type === "hackathons");
     seen += hackathons.length;
     for (const e of hackathons) ids.add((e as Record<string, unknown>).id);
@@ -146,7 +152,7 @@ export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: 
       break;
     }
   }
-  const complete = reached && lastPages.size === 1 && seen === ids.size;
+  const complete = reached && lastPages.size === 1 && totals.size === 1 && seen === ids.size;
   return { seen, listings: [...contests.values()], truncated: !complete, rejected, examined };
 }
 
