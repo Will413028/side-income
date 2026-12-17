@@ -14,7 +14,7 @@
 
 自建重構計畫已完成（2026-11-20）。12d、12e 的程式還沒部署到 VM，部署要 Will 授權。
 
-進行中：[機會類型計畫](plans/2026-11-20-opportunity-types.md)（競賽、任務獎金）。步驟 2（資料模型加 `opportunity_type`，只有 job，行為不變）、步驟 3（`opportunity_type` 只收 `job`、`contest` 的 CHECK，migration 0003）、步驟 5（5a–5c 競賽類型、欄位與約束，Devpost）、步驟 6a–6c（MLContests、Zindi、DrivenData、CrunchDAO、獎金獵人、stealth 層與 Kaggle）、步驟 7（Superteam Earn 懸賞存成競賽）都已完成上線；步驟 6d（D17：AIcrowd，Hugging Face 依停止條件延後由 MLContests 覆蓋）與步驟 6e（Devfolio）已於 2026-12-17 部署上線（VM 跑 `cc54e21`，回滾目標 `7aced03`）並完成手動驗收，待 2026-12-18 起連續三次自然每日執行 `ok`；步驟 6f（Unstop）於 12-14 `ok` 後，12-15～12-17 每日執行回 `http_403`（CloudFront），待依 VM 分層診斷決定後續。空投延後（D4）。下一步是 6f 處置、6g（Codabench、CodaLab、Taikai、MLH、AI CUP），最後步驟 8 收尾。
+進行中：[機會類型計畫](plans/2026-11-20-opportunity-types.md)（競賽、任務獎金）。步驟 2（資料模型加 `opportunity_type`，只有 job，行為不變）、步驟 3（`opportunity_type` 只收 `job`、`contest` 的 CHECK，migration 0003）、步驟 5（5a–5c 競賽類型、欄位與約束，Devpost）、步驟 6a–6c（MLContests、Zindi、DrivenData、CrunchDAO、獎金獵人、stealth 層與 Kaggle）、步驟 7（Superteam Earn 懸賞存成競賽）都已完成上線；步驟 6d（D17：AIcrowd，Hugging Face 依停止條件延後由 MLContests 覆蓋）與步驟 6e（Devfolio）已於 2026-12-17 部署上線（VM 跑 `cc54e21`，回滾目標 `7aced03`）並完成手動驗收，待 2026-12-18 起連續三次自然每日執行 `ok`；步驟 6f（Unstop）因 12-15 起 CloudFront 對 `plain` 回 `http_403`（`browser_like` 第 2–3 頁 403），已依 2026-12-17 決定改用 `stealth` 層待部署驗收。空投延後（D4）。下一步是 6f 部署驗收、6g（Codabench、CodaLab、Taikai、MLH、AI CUP），最後步驟 8 收尾。
 
 ## 延後、有觸發條件才做的項目
 

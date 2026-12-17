@@ -105,7 +105,7 @@ export const SOURCES: readonly SourceSettings[] = [
   { ...KAGGLE_SETTINGS, order: 400 },
   // Opportunity types plan step 7: Superteam Earn bounties, stored as contests (Will 2026-11-23).
   { ...SUPERTEAM_SETTINGS, order: 410 },
-  // Opportunity types plan step 6f: Unstop's open hackathons (public JSON; hackathons only, Will 2026-12-13).
+  // Opportunity types plan step 6f: Unstop's open hackathons (public JSON; hackathons only, Will 2026-12-13; stealth tier, Will 2026-12-17).
   { ...UNSTOP_SETTINGS, order: 420 },
   // Opportunity types plan step 6d (D17, Will 2026-12-17): AIcrowd running challenges (plain HTML, Crawl-delay: 10).
   { ...AICROWD_SETTINGS, order: 430 },

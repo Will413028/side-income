@@ -18,7 +18,7 @@ describe("source catalog", () => {
   });
 
   it("reads every source plain except the ones a plain request cannot read (spikes.md §2, plan step 8)", () => {
-    expect(Object.fromEntries(SOURCES.filter((s) => s.maxTier !== "plain").map((s) => [s.name, s.maxTier]))).toEqual({ remoteco: "browser_like", idealist: "browser", braintrust: "browser", bhuntr: "browser", kaggle: "stealth" });
+    expect(Object.fromEntries(SOURCES.filter((s) => s.maxTier !== "plain").map((s) => [s.name, s.maxTier]))).toEqual({ remoteco: "browser_like", idealist: "browser", braintrust: "browser", bhuntr: "browser", kaggle: "stealth", unstop: "stealth" });
   });
 
   it("finds a source by name and refuses an unknown one", () => {

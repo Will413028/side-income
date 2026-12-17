@@ -2,8 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import type { PgDb } from "@/db/pg/client";
 import { listingBy } from "@/modules/listings/public";
-import { FetchError, type Fetcher } from "@/platform/fetch";
+import { FetchError, type Fetcher, type FetchRequest } from "@/platform/fetch";
 import { collectSource } from "@/services/collect";
+import { RENDER_TIMEOUT_MS } from "../shared/job-pages";
 import { MAX_PAGES, normalize, pageUrl, PER_PAGE, prizeOf, scan, UNSTOP_SETTINGS, unstopConnector } from ".";
 import { freshPg } from "../../../../tests/helpers/pg";
 
@@ -11,17 +12,20 @@ import { freshPg } from "../../../../tests/helpers/pg";
 // sources.md, Unstop row); no captured page.
 
 /** A Fetcher over {url: body}; an unknown URL fails as the network does. */
-const serving = (pages: Record<string, string>): Fetcher & { urls: string[] } => {
-  const urls: string[] = [];
+const serving = (pages: Record<string, string>): Fetcher & { urls: string[]; sent: FetchRequest[] } => {
+  const sent: FetchRequest[] = [];
   return {
-    urls,
-    get requests() {
-      return urls.length;
+    get urls() {
+      return sent.map((r) => r.url);
     },
-    async get({ url }) {
-      urls.push(url);
-      if (!Object.hasOwn(pages, url)) throw new FetchError("network", "unknown url");
-      return { status: 200, body: new TextEncoder().encode(pages[url]), tier: "plain" };
+    sent,
+    get requests() {
+      return sent.length;
+    },
+    async get(req) {
+      sent.push(req);
+      if (!Object.hasOwn(pages, req.url)) throw new FetchError("network", "unknown url");
+      return { status: 200, body: new TextEncoder().encode(pages[req.url]), tier: "stealth" };
     },
   };
 };
@@ -156,6 +160,17 @@ describe("unstop pages", () => {
 
   it("an empty list reads nothing and is not truncated", async () => {
     expect(await scan(serving(api([])))).toMatchObject({ seen: 0, listings: [], truncated: false });
+  });
+
+  it("uses the stealth tier with render timeout, 5 s pacing, and no waitFor or custom headers", async () => {
+    expect(UNSTOP_SETTINGS.maxTier).toBe("stealth");
+    expect(UNSTOP_SETTINGS.minIntervalMs).toBeGreaterThanOrEqual(5_000);
+    const f = serving(api([hackathon(1)]));
+    await scan(f);
+    expect(f.sent).toHaveLength(1);
+    expect(f.sent[0].timeoutMs).toBe(RENDER_TIMEOUT_MS);
+    expect(f.sent[0].waitFor).toBeUndefined();
+    expect(f.sent[0].headers).toBeUndefined();
   });
 });
 
