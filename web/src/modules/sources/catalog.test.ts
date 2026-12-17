@@ -14,11 +14,11 @@ describe("source catalog", () => {
   });
 
   it("disables only the sources with a lasting block, each with its reason", () => {
-    expect(SOURCES.filter((s) => s.disabled).map((s) => s.name)).toEqual(["remotecom", "remoteco"]);
+    expect(SOURCES.filter((s) => s.disabled).map((s) => s.name)).toEqual(["remotecom", "remoteco", "unstop"]);
   });
 
   it("reads every source plain except the ones a plain request cannot read (spikes.md §2, plan step 8)", () => {
-    expect(Object.fromEntries(SOURCES.filter((s) => s.maxTier !== "plain").map((s) => [s.name, s.maxTier]))).toEqual({ remoteco: "browser_like", idealist: "browser", braintrust: "browser", bhuntr: "browser", kaggle: "stealth", unstop: "stealth" });
+    expect(Object.fromEntries(SOURCES.filter((s) => s.maxTier !== "plain").map((s) => [s.name, s.maxTier]))).toEqual({ remoteco: "browser_like", idealist: "browser", braintrust: "browser", bhuntr: "browser", kaggle: "stealth" });
   });
 
   it("finds a source by name and refuses an unknown one", () => {
