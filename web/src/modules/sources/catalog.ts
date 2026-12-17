@@ -7,6 +7,7 @@ import { CRYPTOJOBSLIST_SETTINGS } from "./cryptojobslist";
 import { DEVPOST_SETTINGS } from "./devpost";
 import { MLCONTESTS_SETTINGS } from "./mlcontests";
 import { UNSTOP_SETTINGS } from "./unstop";
+import { AICROWD_SETTINGS } from "./aicrowd";
 import { ZINDI_SETTINGS } from "./zindi";
 import { DRIVENDATA_SETTINGS } from "./drivendata";
 import { CRUNCHDAO_SETTINGS } from "./crunchdao";
@@ -105,6 +106,8 @@ export const SOURCES: readonly SourceSettings[] = [
   { ...SUPERTEAM_SETTINGS, order: 410 },
   // Opportunity types plan step 6f: Unstop's open hackathons (public JSON; hackathons only, Will 2026-12-13).
   { ...UNSTOP_SETTINGS, order: 420 },
+  // Opportunity types plan step 6d (D17, Will 2026-12-17): AIcrowd running challenges (plain HTML, Crawl-delay: 10).
+  { ...AICROWD_SETTINGS, order: 430 },
 ];
 
 export function sourceSettings(name: string): SourceSettings {
