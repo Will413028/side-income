@@ -33,6 +33,13 @@ SQL 在 `web/drizzle-pg/`，由 `migrate-pg`（`web/scripts/migrate-pg.ts`）套
 
 - **每個 migration 都要讓前一版映像能在新結構上繼續跑。** 先加後刪：新增欄位要可為 null 或有預設值；改名或改型別拆成「加新欄、程式改用新欄」與「下一次部署再刪舊欄」兩次；刪欄、刪表、加 NOT NULL 只在已經沒有任何上線版本讀寫它之後的那次部署做。`deploy/check-migrations.mjs`（在 `pnpm check`）擋下 `0000` 之後的 migration 裡的刪表、刪欄、改名、改型別、`SET NOT NULL`、沒有預設值的 NOT NULL 新欄，以及新增或收緊的約束（`ADD CONSTRAINT`、`CREATE UNIQUE INDEX`）；刻意的刪除在檔內寫一行 `-- contract: <理由與從哪次部署起沒有版本用它>`。
 
+### 從外部主機經標準輸入重播收案（`fetch-source-stdout` → `ingest-source-stdin`）
+
+當來源擋住 VM 機房 IP（例如 Unstop）時，在目錄先設為 `disabled`（不讓 VM 每日排程重試失敗），再從允許讀取的本機執行抓取並經 SSH 管線重播寫入正式庫：
+
+1. 本機執行 `pnpm tsx scripts/fetch-source-stdout.ts <source>`（以 `plain` 層抓完該來源，計數摘要寫到 stderr、將 `{ source, pages }` 寫到 stdout）。
+2. 經 SSH 管線傳給 VM 上的 `docker compose --env-file /etc/side-income/compose.env -f /opt/side-income/deploy/compose.yaml run --rm -T daily pnpm exec tsx scripts/ingest-source-stdin.ts <source>`（只從標準輸入讀回已錄製頁面重播 `collectSource`，不會直接連外部網路，也不寫入 `run_sources`、不對外開 DB 埠）。
+
 ### 沒有備份（計畫 D1）
 
 計畫 D1 決定不做備份。資料庫 volume（`pgdata`）遺失時：

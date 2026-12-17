@@ -1,7 +1,6 @@
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
 import { codePoints, isObject } from "../shared/json";
-import { RENDER_TIMEOUT_MS } from "../shared/job-pages";
 import { setAside } from "../shared/set-aside";
 import { awareInstant } from "../shared/time";
 import { SourceError, type Collected, type PageSourceSettings } from "../types";
@@ -9,12 +8,15 @@ import { SourceError, type Collected, type PageSourceSettings } from "../types";
 // Unstop: the public JSON search of open hackathons (opportunity types plan step 6f; fields measured
 // 2026-12-13 in docs/plans/2026-11-20-opportunity-types/sources.md). robots.txt allows `/api/public/*`
 // (the longer rule wins over `Disallow: /api/*`, RFC 9309). Only hackathons (Will 2026-12-13): the
-// competitions search adds campus quizzes and case competitions. CloudFront began returning HTTP 403 to
-// `plain` on 2026-12-15 (and `browser_like` failed on pages 2–3 on 2026-12-17), so this runs at `stealth`
-// (Will 2026-12-17), which passes the raw JSON body through unchanged. A page may hold fewer entries than
-// asked and `total` counts a few more than any read returns (205 stated, 200 read, measured), so the read
-// ends at the list's `last_page`, not at a short page or at `total`. Region and eligibility rules are kept
-// as the organiser states them and never read as a filter: an India-centred listing is not excluded by guess.
+// competitions search adds campus quizzes and case competitions. From 2026-12-15, CloudFront blocked the
+// VM at `plain`, `browser_like` (pages 2–3), and `stealth` (cold-start and same-session, 2026-12-17), and
+// also blocks the project's custom User-Agent even on residential IPs. Consequently `unstop` is disabled
+// on VM daily runs in catalog.ts and fed from a residential host via `scripts/fetch-source-stdout.ts |
+// scripts/ingest-source-stdin.ts` at `plain` tier with `{ Accept: "application/json" }` only (no custom
+// User-Agent). A page may hold fewer entries than asked and `total` counts a few more than any read
+// returns (205 stated, 200 read, measured), so the read ends at the list's `last_page`, not at a short
+// page or at `total`. Region and eligibility rules are kept as the organiser states them and never read
+// as a filter: an India-centred listing is not excluded by guess.
 
 const ORIGIN = "https://unstop.com";
 export const PER_PAGE = 100;
@@ -135,7 +137,7 @@ export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: 
   const totals = new Set<number>();
   let seen = 0, rejected = 0, examined = 0, reached = false;
   for (let page = 1; page <= MAX_PAGES; page++) {
-    const r = await fetcher.get({ url: pageUrl(page), maxBytes: MAX_BYTES, timeoutMs: RENDER_TIMEOUT_MS });
+    const r = await fetcher.get({ url: pageUrl(page), maxBytes: MAX_BYTES, timeoutMs: 25_000, headers: { Accept: "application/json" } });
     const p = parsePage(r.body);
     lastPages.add(p.lastPage);
     totals.add(p.total);
@@ -164,8 +166,8 @@ export async function unstopConnector(fetcher: Fetcher): Promise<Collected<Conte
 
 export const UNSTOP_SETTINGS: Omit<PageSourceSettings, "order"> = {
   opportunityType: "contest",
-  label: "Unstop", name: "unstop", connector: unstopConnector, maxTier: "stealth",
-  minIntervalMs: 5_000, maxRequestsPerRun: MAX_PAGES,
+  label: "Unstop", name: "unstop", connector: unstopConnector, maxTier: "plain",
+  minIntervalMs: 2_000, maxRequestsPerRun: MAX_PAGES,
   // One untruncated read holds every open hackathon; one that ended leaves the list (plan D9).
   completeRead: true, disabled: null,
 };

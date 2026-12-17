@@ -2,9 +2,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import type { PgDb } from "@/db/pg/client";
 import { listingBy } from "@/modules/listings/public";
+import { sourceSettings } from "@/modules/sources/public";
 import { FetchError, type Fetcher, type FetchRequest } from "@/platform/fetch";
 import { collectSource } from "@/services/collect";
-import { RENDER_TIMEOUT_MS } from "../shared/job-pages";
 import { MAX_PAGES, normalize, pageUrl, PER_PAGE, prizeOf, scan, UNSTOP_SETTINGS, unstopConnector } from ".";
 import { freshPg } from "../../../../tests/helpers/pg";
 
@@ -25,7 +25,7 @@ const serving = (pages: Record<string, string>): Fetcher & { urls: string[]; sen
     async get(req) {
       sent.push(req);
       if (!Object.hasOwn(pages, req.url)) throw new FetchError("network", "unknown url");
-      return { status: 200, body: new TextEncoder().encode(pages[req.url]), tier: "stealth" };
+      return { status: 200, body: new TextEncoder().encode(pages[req.url]), tier: "plain" };
     },
   };
 };
@@ -162,15 +162,15 @@ describe("unstop pages", () => {
     expect(await scan(serving(api([])))).toMatchObject({ seen: 0, listings: [], truncated: false });
   });
 
-  it("uses the stealth tier with render timeout, 5 s pacing, and no waitFor or custom headers", async () => {
-    expect(UNSTOP_SETTINGS.maxTier).toBe("stealth");
-    expect(UNSTOP_SETTINGS.minIntervalMs).toBeGreaterThanOrEqual(5_000);
+  it("uses the plain tier with 2 s pacing, Accept JSON, and no custom User-Agent", async () => {
+    expect(UNSTOP_SETTINGS.maxTier).toBe("plain");
+    expect(UNSTOP_SETTINGS.minIntervalMs).toBe(2_000);
     const f = serving(api([hackathon(1)]));
     await scan(f);
     expect(f.sent).toHaveLength(1);
-    expect(f.sent[0].timeoutMs).toBe(RENDER_TIMEOUT_MS);
+    expect(f.sent[0].timeoutMs).toBe(25_000);
     expect(f.sent[0].waitFor).toBeUndefined();
-    expect(f.sent[0].headers).toBeUndefined();
+    expect(f.sent[0].headers).toEqual({ Accept: "application/json" });
   });
 });
 
@@ -180,22 +180,27 @@ describe("unstop through intake", () => {
   afterAll(async () => close());
   beforeEach(async () => db.execute(sql`truncate listings cascade`));
   const NOW = new Date("2026-12-13T02:00:00Z");
+  const enabledUnstop = () => ({ ...sourceSettings("unstop"), disabled: null });
+
+  it("refuses scheduled collectSource while disabled in the catalog", async () => {
+    await expect(collectSource(db, "unstop", NOW, serving(api([hackathon(1)])))).rejects.toThrow(/disabled/);
+  });
 
   it("stores hackathons, an unknown prize and deadline as null, and a second read inserts no rows", async () => {
     const pages = api([hackathon(1), hackathon(2, { prizes: [], end_date: null, region: "offline" })]);
-    const first = await collectSource(db, "unstop", NOW, serving(pages));
+    const first = await collectSource(db, enabledUnstop(), NOW, serving(pages));
     expect(first.intake).toEqual({ inserted: 2, updated: 0, unchanged: 0, versioned: 0 });
     expect(await listingBy(db, "unstop", "1")).toMatchObject({ opportunityType: "contest", budgetMax: 13000, currency: "INR", deadlineKind: "instant", hackathon: true, online: true, inviteOnly: null });
     expect(await listingBy(db, "unstop", "2")).toMatchObject({ budgetMax: null, currency: null, prizeText: null, deadlineKind: null, deadlineAt: null, online: false, hardExcluded: false });
-    const second = await collectSource(db, "unstop", new Date(NOW.getTime() + 86_400_000), serving(pages));
+    const second = await collectSource(db, enabledUnstop(), new Date(NOW.getTime() + 86_400_000), serving(pages));
     expect(second.intake).toEqual({ inserted: 0, updated: 0, unchanged: 2, versioned: 0 });
   });
 
   it("marks a hackathon gone when a complete read no longer lists it, and not when the read was cut short", async () => {
-    await collectSource(db, "unstop", NOW, serving(api([hackathon(1), hackathon(2)])));
-    await collectSource(db, "unstop", NOW, serving(api([hackathon(1), hackathon(1)])));
+    await collectSource(db, enabledUnstop(), NOW, serving(api([hackathon(1), hackathon(2)])));
+    await collectSource(db, enabledUnstop(), NOW, serving(api([hackathon(1), hackathon(1)])));
     expect((await listingBy(db, "unstop", "2"))?.goneAt).toBeNull();
-    await collectSource(db, "unstop", NOW, serving(api([hackathon(1)])));
+    await collectSource(db, enabledUnstop(), NOW, serving(api([hackathon(1)])));
     expect((await listingBy(db, "unstop", "2"))?.goneAt).toEqual(NOW);
   });
 });
