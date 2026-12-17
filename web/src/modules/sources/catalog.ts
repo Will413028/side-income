@@ -8,6 +8,7 @@ import { DEVPOST_SETTINGS } from "./devpost";
 import { MLCONTESTS_SETTINGS } from "./mlcontests";
 import { UNSTOP_SETTINGS } from "./unstop";
 import { AICROWD_SETTINGS } from "./aicrowd";
+import { DEVFOLIO_SETTINGS } from "./devfolio";
 import { ZINDI_SETTINGS } from "./zindi";
 import { DRIVENDATA_SETTINGS } from "./drivendata";
 import { CRUNCHDAO_SETTINGS } from "./crunchdao";
@@ -108,6 +109,8 @@ export const SOURCES: readonly SourceSettings[] = [
   { ...UNSTOP_SETTINGS, order: 420 },
   // Opportunity types plan step 6d (D17, Will 2026-12-17): AIcrowd running challenges (plain HTML, Crawl-delay: 10).
   { ...AICROWD_SETTINGS, order: 430 },
+  // Opportunity types plan step 6e: Devfolio open and upcoming hackathons (public JSON API).
+  { ...DEVFOLIO_SETTINGS, order: 440 },
 ];
 
 export function sourceSettings(name: string): SourceSettings {
