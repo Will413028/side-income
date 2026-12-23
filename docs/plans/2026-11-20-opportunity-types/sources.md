@@ -277,3 +277,15 @@ Measured 2026-12-17 from the development machine, plain tier, without following 
   - Flags & location: `is_online` (`true` 2, `false` 29), `hackathon_setting.is_hybrid` (`false` 31), `city` (23/31), `state`/`country`/`location` (25/31), `type` (`"HACKATHON"` 31/31), `status` (`"publish"` 31/31), `private` (`false` 31/31), `hackathon_setting.tokenproof_gating_enabled` (`false` 31/31), `hackathon_setting.review` (`true` 5, `false` 26), `hackathon_setting.paid` (`true` 2, `false` 29), `is_university_hackathon` (`false` 31/31), `team_min`/`team_size`, `themes`, `timezone`, `starts_at`.
   - Organiser absent (`hosted_by`, `hackathon_brand`, `edition_name` null on 31/31).
   - Prizes absent from list API; `/api/hackathons/<slug>/prizes` omits sponsor tracks (e.g., `hack-nexus` SSR `aggregatePrizeValue` USD 52,242 vs `/prizes` USD 3,691), mixes SaaS creator-plan perks into USD (`$22 × 100`), and converts INR to fractional USD (`1291.0000`, `774.9900`, `516.6600`). Connector leaves prize unknown (`null`) rather than issuing 31+ extra requests for incomplete/mixed numbers.
+
+## Measured 2026-12-23 for step 6g
+
+Plain GETs from the development machine with the project's User-Agent, no login; page contents not kept.
+
+| Source | Reads | Open contests and deadline | robots.txt |
+|---|---|---|---|
+| Codabench | public JSON: list `/api/competitions/public/?page=N&page_size=100` (1,689, newest first; `reward`, `competition_type`), detail `/api/competitions/<id>/` | the list has no end; the detail has `phases[]` with `start`, `end` (UTC), `status`, `is_final_phase`, so one request per competition. The newest 100 were created 2026-11-16 to 12-21 | 404 |
+| Taikai | `/hackathons` `__NEXT_DATA__`: 20 newest of 279, `isClosed`, `prize`, currency, organiser, `steps[]` | 1 open of 20; its steps carry `startDate`, but only `Registration` has a name, so which step is the submission deadline is not readable from the list; the detail page is not measured | disallows `/auth` |
+| MLH | `/seasons/2027/events`: schema.org Event microdata and page JSON (`startsAt`, `endsAt`, `formatType`) | 24 events, all in the future; no registration or submission deadline and no prize field | disallows account, auth, admin and some API paths, not `/seasons` |
+| CodaLab | `/competitions/`: 1,255 tiles with a date range | 876 ended, 323 `No end date`, 56 in the future, the 12 looked at ending 2027 to 9999 (placeholders) | 404 |
+| AI CUP | the site-builder home page: prose posts | no structured deadline or open state on the home page; the 2026 competition page is not measured | allows `/` |
