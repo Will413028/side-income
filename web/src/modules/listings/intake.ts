@@ -104,9 +104,10 @@ export function listingOfRow(r: ContentRow): Listing {
  * leaves the type out, id.ts). `sourceKept`: the source's own rule per listing (plan D9), stored as
  * listings.source_kept; absent, every listing passes (mail has no source rule). `complete`: the batch is
  * a complete read of the source (catalog flag, read not truncated, run not failed): every stored
- * listing of the source it does not show gets gone_at.
+ * listing of the source it does not show gets gone_at. `present`: ids the source still shows although the
+ * batch may lack them (their detail was not read); a stored one counts as sighted, its content unchanged.
  */
-export type IntakeOptions = { opportunityType?: OpportunityType; sourceKept?: (externalId: string) => boolean; complete?: boolean };
+export type IntakeOptions = { opportunityType?: OpportunityType; sourceKept?: (externalId: string) => boolean; complete?: boolean; present?: readonly string[] };
 
 /**
  * Writes one source's listings in one transaction and says what happened to each. A listing outside
@@ -158,9 +159,11 @@ export async function intakeListings(db: PgDb, source: string, given: readonly u
     if (sighted.kept.length) await tx.update(listings).set({ sourceKept: true, ...seen }).where(inArray(listings.id, sighted.kept));
     if (sighted.out.length) await tx.update(listings).set({ sourceKept: false, ...seen }).where(inArray(listings.id, sighted.out));
     // A complete read that no longer shows a stored listing: it left the source.
+    const present = (options.present ?? []).filter((id) => !externalIds.includes(id));
+    if (present.length) await tx.update(listings).set(seen).where(and(eq(listings.source, source), inArray(listings.externalId, present)));
     if (options.complete) {
       await tx.update(listings).set({ goneAt: observedAt })
-        .where(and(eq(listings.source, source), isNull(listings.goneAt), notInArray(listings.externalId, externalIds)));
+        .where(and(eq(listings.source, source), isNull(listings.goneAt), notInArray(listings.externalId, [...externalIds, ...present])));
     }
   });
   return counts;

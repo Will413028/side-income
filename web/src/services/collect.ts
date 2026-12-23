@@ -27,7 +27,8 @@ export async function collectSource(db: PgDb, source: string | SourceSettings, n
   const kept = new Set(collected.listings.filter(collected.sourceKept).map((l) => l.external_id));
   // A read is complete when the catalog says one read shows the whole source and this one was neither cut
   // short nor partial: a listing set aside this time is not in the batch but may still be open (plan D9).
-  const complete = s.completeRead && collected.truncated !== true && rejected === 0;
-  const intake = await intakeListings(db, s.name, collected.listings, "page", now, { opportunityType: s.opportunityType, sourceKept: (id) => kept.has(id), complete });
+  // An index read whole (`present`) answers that by itself.
+  const complete = s.completeRead && (collected.present !== undefined || (collected.truncated !== true && rejected === 0));
+  const intake = await intakeListings(db, s.name, collected.listings, "page", now, { opportunityType: s.opportunityType, sourceKept: (id) => kept.has(id), complete, present: collected.present });
   return { source: s.name, seen: collected.seen, stored: collected.listings.length, requests: f.requests, intake, externalIds: collected.listings.map((l) => l.external_id), truncated: collected.truncated === true, rejected, examined: collected.examined ?? 0 };
 }

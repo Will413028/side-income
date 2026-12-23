@@ -8,11 +8,13 @@ import { DEVPOST_SETTINGS } from "./devpost";
 import { MLCONTESTS_SETTINGS } from "./mlcontests";
 import { UNSTOP_SETTINGS } from "./unstop";
 import { AICROWD_SETTINGS } from "./aicrowd";
+import { CODABENCH_SETTINGS } from "./codabench";
 import { DEVFOLIO_SETTINGS } from "./devfolio";
 import { ZINDI_SETTINGS } from "./zindi";
 import { DRIVENDATA_SETTINGS } from "./drivendata";
 import { CRUNCHDAO_SETTINGS } from "./crunchdao";
 import { SUPERTEAM_SETTINGS } from "./superteam";
+import { TAIKAI_SETTINGS } from "./taikai";
 import { BHUNTR_SETTINGS } from "./bhuntr";
 import { KAGGLE_SETTINGS } from "./kaggle";
 import { DYNAMITEJOBS_SETTINGS } from "./dynamitejobs";
@@ -112,6 +114,9 @@ export const SOURCES: readonly SourceSettings[] = [
   { ...AICROWD_SETTINGS, order: 430 },
   // Opportunity types plan step 6e: Devfolio open and upcoming hackathons (public JSON API).
   { ...DEVFOLIO_SETTINGS, order: 440 },
+  // Opportunity types plan step 6g (D18, Will 2026-12-24): Codabench competitions with a stated reward, and Taikai.
+  { ...CODABENCH_SETTINGS, order: 450 },
+  { ...TAIKAI_SETTINGS, order: 460 },
 ];
 
 export function sourceSettings(name: string): SourceSettings {

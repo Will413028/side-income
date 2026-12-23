@@ -101,8 +101,8 @@ export function boardUrl(origin: string, host: string, article: RegExp, value: u
  * fails the whole source (old rejectsDetail). Reaching the source's request cap stops the read and marks
  * it truncated; what was read is kept.
  */
-export async function readDetails<T>(items: readonly T[], read: (item: T) => Promise<JobInput>): Promise<{ listings: JobInput[]; rejected: number; examined: number; truncated: boolean }> {
-  const listings: JobInput[] = [];
+export async function readDetails<T, L>(items: readonly T[], read: (item: T) => Promise<L>): Promise<{ listings: L[]; rejected: number; examined: number; truncated: boolean }> {
+  const listings: L[] = [];
   let rejected = 0, examined = 0;
   for (const item of items) {
     try {
