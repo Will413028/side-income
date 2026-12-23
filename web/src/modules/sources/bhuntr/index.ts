@@ -81,14 +81,13 @@ const INSTANT = z.iso.datetime({ offset: true });
 
 /**
  * The end of the submission period. With one period per category the latest end is the competition's:
- * entries are taken until then. Voting and result events are not deadlines. Null when no submission
- * event has an end with a zone.
+ * entries are taken until then. Voting and result events are not deadlines. Undefined when the page has no
+ * submission event; null (unknown) when any of them has no end with a zone, since that one may be the latest.
  */
-export function periodEnd(html: string): string | null {
-  const ends = eventsOf(html)
-    .filter((e) => typeof e.name === "string" && SUBMISSION.test(e.name))
-    .flatMap((e) => (INSTANT.safeParse(e.endDate).success ? [new Date(e.endDate as string).toISOString()] : []));
-  return ends.sort().at(-1) ?? null;
+export function periodEnd(html: string): string | null | undefined {
+  const periods = eventsOf(html).filter((e) => typeof e.name === "string" && SUBMISSION.test(e.name));
+  if (!periods.every((e) => INSTANT.safeParse(e.endDate).success)) return null;
+  return periods.map((e) => new Date(e.endDate as string).toISOString()).sort().at(-1);
 }
 
 /** The organiser's name from the page's JSON-LD Events; null when absent or unreadable. */
@@ -100,17 +99,20 @@ export function organiserOf(html: string): string | null {
   return null;
 }
 
-export type Detail = { end: string | null; organiser: string | null };
+export type Detail = { end: string | null | undefined; organiser: string | null };
 
 export function normalize(card: Card, detail: Detail | null): ContestInput {
   if (!card.id) throw new SourceError("bhuntr: identifier required");
   if (codePoints(card.title) < 1 || codePoints(card.title) > 500) throw new SourceError("bhuntr: invalid title");
+  // An open competition has a submission period: a page without one was not read whole, and storing it
+  // would overwrite a known deadline and organiser with unknown.
+  if (detail?.end === undefined) throw new SourceError("bhuntr: no submission period on the page");
   const url = `${ORIGIN}/tw/competitions/${card.id}`;
   return parseContestInput({
-    opportunity_type: "contest", external_id: card.id, title: card.title, company: detail?.organiser ?? null, url, canonical_url: url,
+    opportunity_type: "contest", external_id: card.id, title: card.title, company: detail.organiser, url, canonical_url: url,
     ...prizeOf(card.prize),
     online: null, invite_only: null, hackathon: null, listing_closed: false,
-    deadline: detail?.end ? { kind: "instant", at: detail.end } : null,
+    deadline: detail.end ? { kind: "instant", at: detail.end } : null,
     registration_deadline: null,
     extra: {},
   });

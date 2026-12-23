@@ -41,11 +41,15 @@ describe("bhuntr readers", () => {
   it("reads the submission period's end as an instant, and no other event's", () => {
     expect(periodEnd(fixture("detail.html"))).toBe("2026-11-30T15:59:00.000Z");
     expect(periodEnd(about(["收件期間", "2026-11-30T23:59:59+08:00"]))).toBe("2026-11-30T15:59:59.000Z");
-    expect([about(["投票期間", "2026-12-20T15:59:00Z"]), about(["收件期間"]), "no data", '<script type="application/ld+json">not json</script>'].map(periodEnd)).toEqual([null, null, null, null]);
+    expect([about(["投票期間", "2026-12-20T15:59:00Z"]), "no data", '<script type="application/ld+json">not json</script>'].map(periodEnd)).toEqual([undefined, undefined, undefined]);
   });
 
   it("keeps an end without a zone or that is no real time unknown", () => {
     expect(["2026-11-30T15:59:00", "2026-11-30", "2026-02-30T15:59:00Z", "2026-11-30T25:00:00Z", "soon"].map((end) => periodEnd(about(["收件期間", end])))).toEqual([null, null, null, null, null]);
+  });
+
+  it("keeps the end unknown when any category's own end is unreadable: that one may be the latest", () => {
+    for (const end of [undefined, "2026-12-15T15:59:00"]) expect(periodEnd(about(["收件期間 · 學生組", "2026-11-30T10:00:00Z"], ["收件期間 · 社會組", end]))).toBeNull();
   });
 
   it("takes the latest end when each category has its own submission period", () => {
@@ -81,9 +85,11 @@ describe("bhuntr pages", () => {
     ]);
   });
 
-  it("one open page without a readable period keeps that deadline unknown", async () => {
+  it("sets aside an open card whose page has no submission period, and keeps one whose period has no readable end", async () => {
     const got = await scan(serving({ ...site(), [detailUrl("aaaaaaaaaaaaaaaaa2")]: "<html><body>changed</body></html>" }));
-    expect(got.listings.map((l) => [l.external_id, l.deadline === null, l.company])).toEqual([["aaaaaaaaaaaaaaaaa1", false, "範例基金會"], ["aaaaaaaaaaaaaaaaa2", true, null]]);
+    expect([got.listings.map((l) => l.external_id), got.rejected, got.examined]).toEqual([["aaaaaaaaaaaaaaaaa1"], 1, 2]);
+    const open = await scan(serving({ ...site(), [detailUrl("aaaaaaaaaaaaaaaaa2")]: about(["收件期間"]) }));
+    expect([open.listings.map((l) => [l.external_id, l.deadline === null]), open.rejected]).toEqual([[["aaaaaaaaaaaaaaaaa1", false], ["aaaaaaaaaaaaaaaaa2", true]], 0]);
   });
 
   it("fails the run when no page read shows its period (the layout or the render changed)", async () => {
@@ -134,5 +140,15 @@ describe("bhuntr through intake", () => {
     expect(await listingBy(db, "bhuntr", "aaaaaaaaaaaaaaaaa1")).toMatchObject({ opportunityType: "contest", budgetMax: 1000000, currency: "TWD", deadlineKind: "instant", online: null, inviteOnly: null });
     const second = await collectSource(db, "bhuntr", new Date(NOW.getTime() + 86_400_000), serving(site()));
     expect(second.intake).toEqual({ inserted: 0, updated: 0, unchanged: 2, versioned: 0 });
+  });
+
+  it("a later read whose page lost its data leaves the stored deadline and organiser alone", async () => {
+    await collectSource(db, "bhuntr", NOW, serving(site()));
+    const before = await listingBy(db, "bhuntr", "aaaaaaaaaaaaaaaaa2");
+    const got = await collectSource(db, "bhuntr", new Date(NOW.getTime() + 86_400_000), serving({ ...site(), [detailUrl("aaaaaaaaaaaaaaaaa2")]: "<html><body>changed</body></html>" }));
+    const after = await listingBy(db, "bhuntr", "aaaaaaaaaaaaaaaaa2");
+    expect(got.rejected).toBe(1);
+    expect(before).toMatchObject({ deadlineKind: "instant", company: "範例基金會" });
+    expect(after).toEqual(before);
   });
 });
