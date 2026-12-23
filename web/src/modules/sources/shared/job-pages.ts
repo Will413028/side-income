@@ -25,8 +25,8 @@ export const pageRequest = (url: string): FetchRequest => ({ url, maxBytes: PAGE
  */
 export const RENDER_TIMEOUT_MS = 60_000;
 
-/** One render of a board page by the browser tier, read once `waitFor` shows (no headers: the fingerprint sets them). */
-export const renderRequest = (url: string, waitFor: string): FetchRequest => ({ url, maxBytes: PAGE_BYTES, timeoutMs: RENDER_TIMEOUT_MS, waitFor });
+/** One render of a board page by the browser tier, read once `waitFor` shows, or at load without one (no headers: the fingerprint sets them). */
+export const renderRequest = (url: string, waitFor?: string): FetchRequest => ({ url, maxBytes: PAGE_BYTES, timeoutMs: RENDER_TIMEOUT_MS, waitFor });
 
 /** A page answered with an access challenge: the whole source fails (old AccessBlocked stopped the fetch). */
 export class AccessChallenge extends SourceError {}

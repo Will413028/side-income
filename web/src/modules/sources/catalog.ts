@@ -99,7 +99,7 @@ export const SOURCES: readonly SourceSettings[] = [
   // Opportunity types plan step 6b (D13): DrivenData and CrunchDAO as direct sources.
   { ...DRIVENDATA_SETTINGS, order: 370 },
   { ...CRUNCHDAO_SETTINGS, order: 380 },
-  // Opportunity types plan step 6c-1: 獎金獵人 (browser tier, times read as UTC: D16).
+  // Opportunity types plan step 6c-1: 獎金獵人 (browser tier).
   { ...BHUNTR_SETTINGS, order: 390 },
   // Opportunity types plan step 6c-3: Kaggle (stealth tier, D15).
   { ...KAGGLE_SETTINGS, order: 400 },

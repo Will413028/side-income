@@ -1,4 +1,5 @@
 import { load } from "cheerio";
+import { z } from "zod";
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
 import { codePoints, isObject } from "../shared/json";
@@ -11,21 +12,15 @@ import { SourceError, type Collected, type PageSourceSettings } from "../types";
 // types plan step 6c-1, measured on the VM 2026-11-22). The list page shows the cards of current
 // competitions (`bh-contest-card`: title link `/tw/competitions/<id>`, total prize `bh-item-total` as
 // `N TWD`, an `is-processing` timeline badge on the open ones); it has no deadline, so the connector renders
-// each open card's own page and reads `徵件期間 <start> 至 <end>`. Those times carry no zone: the page
-// renders them in the browser's zone, which the `browser` service fixes to UTC (plan D16;
-// deploy/check-compose.mjs keeps it), so the end is read as UTC. The organiser comes from the page's
-// JSON-LD `Event.organizer.name`. The eligibility fields (`國籍/地區限制`, `身分限制`) have no measured
-// boundary in the rendered text, so they stay unknown (null) rather than guessed.
+// each open card's own page and reads its JSON-LD: `WebPage.about[]` holds one Event per period, named
+// `<title> · 收件期間[ · <category>]`, with `endDate` as an instant and `organizer.name` (measured 2026-12-23;
+// 21 of 21 ends equal, to the minute, the ones read from the page text before). The text is not read: the site's 2026-12-18
+// release dropped the label `徵件期間` the read waited for, and every run failed from the next day. The
+// eligibility fields have no measured boundary, so they stay unknown (null) rather than guessed.
 
 export const ORIGIN = "https://bhuntr.com";
 export const LIST_URL = `${ORIGIN}/tw/competitions`;
 export const LIST_WAIT = "a.bh-title";
-/**
- * The period's label: the render service waits for a visible match (Playwright's default), so a `<script>`
- * never matches (the first VM run answered 422, 2026-11-22); `text=` is Playwright's text selector, measured
- * on the VM the same day.
- */
-export const DETAIL_WAIT = "text=徵件期間";
 /** Detail pages read per run (24 open cards on 2026-11-22); more is a truncated read. */
 export const MAX_DETAILS = 30;
 
@@ -66,47 +61,41 @@ export function prizeOf(text: string | null): Pick<ContestInput, "prize_text" | 
   return m && Number.isSafeInteger(amount) ? { prize_text: text, budget_max: amount, currency: m[2] } : { prize_text: text, budget_max: null, currency: null };
 }
 
-const PAIR = /\d{4}-\d{2}-\d{2}\s*\d{2}:\d{2}\s*至\s*(\d{4})-(\d{2})-(\d{2})\s*(\d{2}):(\d{2})/g;
-
-/**
- * The end of the submission period, read as UTC (D16). The block is `徵件期間` followed by one
- * `YYYY-MM-DD HH:MM 至 YYYY-MM-DD HH:MM`, or by one per category, each after its category's name (measured
- * 2026-11-22); it ends at the next period label (`評選期間` and the like); the label in prose before the field is skipped. With several categories the
- * latest end is the competition's: entries are taken until then. Null when no pair is readable.
- */
-export function periodEnd(pageText: string): string | null {
-  // The label can also appear in prose ("徵件期間內…"): the first occurrence whose block holds a pair is the field.
-  for (let start = pageText.indexOf("徵件期間"); start >= 0; start = pageText.indexOf("徵件期間", start + 4)) {
-    const rest = pageText.slice(start + 4, start + 4 + 600);
-    const next = /[\u4e00-\u9fff]{1,4}期間/.exec(rest);
-    let latest: string | null = null;
-    for (const m of (next ? rest.slice(0, next.index) : rest).matchAll(PAIR)) {
-      const [y, mo, d, h, mi] = m.slice(1).map(Number);
-      const t = new Date(Date.UTC(y, mo - 1, d, h, mi));
-      if (h > 23 || mi > 59 || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) continue;
-      const at = t.toISOString();
-      if (latest === null || at > latest) latest = at;
-    }
-    if (latest !== null) return latest;
-  }
-  return null;
-}
-
-/** The organiser's name from the page's JSON-LD Event; null when absent or unreadable. */
-export function organiserOf(html: string): string | null {
+/** The Events the page's JSON-LD WebPage is about; a script that is not JSON is skipped. */
+function eventsOf(html: string): Record<string, unknown>[] {
   const $ = load(html, { scriptingEnabled: false });
-  for (const el of $('script[type="application/ld+json"]').toArray()) {
+  return $('script[type="application/ld+json"]').toArray().flatMap((el) => {
     let data: unknown;
     try {
       data = JSON.parse($(el).text());
     } catch {
-      continue;
+      return [];
     }
-    const nodes = isObject(data) && Array.isArray(data["@graph"]) ? data["@graph"] : [data];
-    for (const n of nodes) {
-      const name = isObject(n) && n["@type"] === "Event" && isObject(n.organizer) ? n.organizer.name : null;
-      if (typeof name === "string" && name.trim() && codePoints(name) <= 500) return name.trim();
-    }
+    const nodes: unknown[] = isObject(data) && Array.isArray(data["@graph"]) ? data["@graph"] : [data];
+    return nodes.flatMap((n) => (isObject(n) && Array.isArray(n.about) ? n.about : [])).filter((e): e is Record<string, unknown> => isObject(e) && e["@type"] === "Event");
+  });
+}
+
+const SUBMISSION = / · 收件期間(?: · |$)/;
+const INSTANT = z.iso.datetime({ offset: true });
+
+/**
+ * The end of the submission period. With one period per category the latest end is the competition's:
+ * entries are taken until then. Voting and result events are not deadlines. Null when no submission
+ * event has an end with a zone.
+ */
+export function periodEnd(html: string): string | null {
+  const ends = eventsOf(html)
+    .filter((e) => typeof e.name === "string" && SUBMISSION.test(e.name))
+    .flatMap((e) => (INSTANT.safeParse(e.endDate).success ? [new Date(e.endDate as string).toISOString()] : []));
+  return ends.sort().at(-1) ?? null;
+}
+
+/** The organiser's name from the page's JSON-LD Events; null when absent or unreadable. */
+export function organiserOf(html: string): string | null {
+  for (const e of eventsOf(html)) {
+    const name = isObject(e.organizer) ? e.organizer.name : null;
+    if (typeof name === "string" && name.trim() && codePoints(name) <= 500) return name.trim();
   }
   return null;
 }
@@ -136,10 +125,10 @@ export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: 
   const details = new Map<string, Detail>();
   // A detail page that fails to render fails the run (a request failure).
   for (const c of read) {
-    const html = pageHtml("bhuntr", (await fetcher.get(renderRequest(`${ORIGIN}/tw/competitions/${c.id}`, DETAIL_WAIT))).body);
-    details.set(c.id, { end: periodEnd(htmlText(html)), organiser: organiserOf(html) });
+    const html = pageHtml("bhuntr", (await fetcher.get(renderRequest(`${ORIGIN}/tw/competitions/${c.id}`))).body);
+    details.set(c.id, { end: periodEnd(html), organiser: organiserOf(html) });
   }
-  // No readable period on any page read means the page layout (or its render) changed: fail the run
+  // No readable period on any page read means the page's data changed: fail the run
   // rather than store every deadline as unknown.
   if (details.size && ![...details.values()].some((d) => d.end)) throw new SourceError("bhuntr: no detail page shows its period");
   const kept = setAside([...read, ...open.filter((c) => !c.id)], (c) => normalize(c, details.get(c.id) ?? null));
