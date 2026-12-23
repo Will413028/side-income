@@ -32,6 +32,11 @@ const phase = (end: string | null) => ({ start: "2026-12-01T00:00:00Z", end, sta
 const detail = (id: number, changes: Record<string, unknown> = {}) => ({ ...entry(id), published: true, owner_display_name: "Example Lab", description: "Synthetic.", phases: [phase("2027-01-05T23:59:00Z"), phase("2027-02-01T12:00:00Z")], ...changes });
 const list = (results: unknown[], next: string | null = null) => ({ count: results.length, next, previous: null, results });
 
+let db: PgDb, close: () => Promise<void>;
+beforeAll(async () => ({ db, close } = await freshPg()));
+afterAll(async () => close());
+beforeEach(async () => db.execute(sql`truncate listings cascade`));
+
 describe("codabench readers", () => {
   it("counts a stated reward, and not an empty one or a stated nothing", () => {
     expect(["$500 (AUD)", "TBA", "Certificates of Excellence"].map(hasReward)).toEqual([true, true, true]);
@@ -65,15 +70,15 @@ describe("codabench readers", () => {
 });
 
 describe("codabench scan", () => {
-  it("reads the details of recent entries with a reward only, and stops at the first page older than the window", async () => {
+  it("reads every page, and the details of the entries with a reward only, however old", async () => {
     const f = serving({
       [pageUrl(1)]: list([entry(9), entry(8, { reward: "" }), entry(7, { reward: "0" })], "next"),
-      [pageUrl(2)]: list([entry(6, { created_when: "2026-06-01T00:00:00Z" }), entry(5, { created_when: "2026-04-01T00:00:00Z" })], "next"),
-      [detailUrl(9)]: detail(9), [detailUrl(6)]: detail(6),
+      [pageUrl(2)]: list([entry(6, { created_when: "2026-06-01T00:00:00Z" }), entry(5, { created_when: "2023-04-01T00:00:00Z" })]),
+      [detailUrl(9)]: detail(9), [detailUrl(6)]: detail(6), [detailUrl(5)]: detail(5),
     });
     const got = await codabenchConnector(f, NOW);
-    expect(f.urls).toEqual([pageUrl(1), pageUrl(2), detailUrl(9), detailUrl(6)]);
-    expect([got.seen, got.listings.map((l) => l.external_id), got.rejected, got.examined, got.truncated]).toEqual([2, ["9", "6"], 0, 2, false]);
+    expect(f.urls).toEqual([pageUrl(1), pageUrl(2), detailUrl(9), detailUrl(6), detailUrl(5)]);
+    expect([got.seen, got.listings.map((l) => l.external_id), got.rejected, got.truncated]).toEqual([3, ["9", "6", "5"], 0, false]);
   });
 
   it("reads a competition that shifted onto the next page once", async () => {
@@ -82,12 +87,35 @@ describe("codabench scan", () => {
     expect(f.urls.filter((u) => u === detailUrl(9))).toHaveLength(1);
   });
 
-  it("sets aside an entry without an id or date and a detail that fails, and keeps the rest", async () => {
+  it("sets aside an entry without an id or a reward field and a detail that fails, and keeps the rest", async () => {
     const got = await codabenchConnector(serving({
-      [pageUrl(1)]: list([entry(9), entry(8), entry(7), entry(0), entry(6, { created_when: "soon" })]),
+      [pageUrl(1)]: list([entry(9), entry(8), entry(7), entry(0), entry(6, { reward: 5 }), entry(4, { reward: null })]),
       [detailUrl(9)]: detail(9), [detailUrl(8)]: new FetchError("http_status", "HTTP 404", 404), [detailUrl(7)]: detail(7),
     }), NOW);
-    expect([got.listings.map((l) => l.external_id), got.rejected, got.examined]).toEqual([["9", "7"], 3, 5]);
+    expect([got.listings.map((l) => l.external_id), got.rejected, got.examined]).toEqual([["9", "7"], 3, 9]);
+  });
+
+  it("fails the run when the list is empty or most of its entries lost a field", async () => {
+    await expect(codabenchConnector(serving({ [pageUrl(1)]: list([]) }), NOW)).rejects.toThrow(/no competitions/);
+    const { reward: _gone, ...renamed } = entry(9);
+    await expect(codabenchConnector(serving({ [pageUrl(1)]: list([renamed, { ...renamed, id: 8 }, entry(7)]), [detailUrl(7)]: detail(7) }), NOW)).rejects.toThrow(/2 of 3 list entries/);
+  });
+
+  it("fails the run when most details are refused, however many list entries were fine", async () => {
+    const plain = Array.from({ length: 20 }, (_, i) => entry(100 + i, { reward: "" }));
+    await expect(codabenchConnector(serving({ [pageUrl(1)]: list([entry(9), entry(8), entry(7), ...plain]), [detailUrl(9)]: detail(9), [detailUrl(8)]: detail(1), [detailUrl(7)]: detail(1) }), NOW)).rejects.toThrow(/2 of 3 details/);
+  });
+
+  it("keeps the good contests when a few list entries are bad and few state a reward", async () => {
+    const plain = Array.from({ length: 20 }, (_, i) => entry(100 + i, { reward: "" }));
+    const got = await collectSource(db, "codabench", NOW, serving({ [pageUrl(1)]: list([entry(9), entry(0), entry(-1), entry(1.5), ...plain]), [detailUrl(9)]: detail(9) }));
+    expect([got.stored, got.rejected]).toEqual([1, 3]);
+  });
+
+  it("stops after three details in a row time out", async () => {
+    const f = serving({ [pageUrl(1)]: list([9, 8, 7, 6, 5].map((i) => entry(i))), [detailUrl(9)]: detail(9), ...Object.fromEntries([8, 7, 6, 5].map((i) => [detailUrl(i), new FetchError("timeout", "slow")])) });
+    await expect(codabenchConnector(f, NOW)).rejects.toThrow(/slow/);
+    expect(f.urls.at(-1)).toBe(detailUrl(6));
   });
 
   it("fails the run when the site refuses a detail", async () => {
@@ -106,10 +134,12 @@ describe("codabench scan", () => {
 });
 
 describe("codabench through intake", () => {
-  let db: PgDb, close: () => Promise<void>;
-  beforeAll(async () => ({ db, close } = await freshPg()));
-  afterAll(async () => close());
-  beforeEach(async () => db.execute(sql`truncate listings cascade`));
+  it("marks a competition gone once it leaves the public list", async () => {
+    await collectSource(db, "codabench", NOW, serving({ [pageUrl(1)]: list([entry(9), entry(8)]), [detailUrl(9)]: detail(9), [detailUrl(8)]: detail(8) }));
+    await collectSource(db, "codabench", NOW, serving({ [pageUrl(1)]: list([entry(8)]), [detailUrl(8)]: detail(8) }));
+    expect((await listingBy(db, "codabench", "9"))?.goneAt).not.toBeNull();
+    expect((await listingBy(db, "codabench", "8"))?.goneAt).toBeNull();
+  });
 
   it("stores a contest, and a second read inserts no rows", async () => {
     const site = () => serving({ [pageUrl(1)]: list([entry(9)]), [detailUrl(9)]: detail(9) });

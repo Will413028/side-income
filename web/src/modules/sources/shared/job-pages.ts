@@ -99,20 +99,23 @@ export function boardUrl(origin: string, host: string, article: RegExp, value: u
  * read or normalized is set aside and counted: an HTTP error other than 401/403/429, a network failure,
  * a timeout, an oversize page, or the connector's own refusal. An access challenge or HTTP 401/403/429
  * fails the whole source (old rejectsDetail). Reaching the source's request cap stops the read and marks
- * it truncated; what was read is kept.
+ * it truncated; what was read is kept. `maxTimeoutsInARow` timeouts one after another fail the source.
  */
-export async function readDetails<T, L>(items: readonly T[], read: (item: T) => Promise<L>): Promise<{ listings: L[]; rejected: number; examined: number; truncated: boolean }> {
+export async function readDetails<T, L>(items: readonly T[], read: (item: T) => Promise<L>, maxTimeoutsInARow = Infinity): Promise<{ listings: L[]; rejected: number; examined: number; truncated: boolean }> {
   const listings: L[] = [];
-  let rejected = 0, examined = 0;
+  let rejected = 0, examined = 0, timeouts = 0;
   for (const item of items) {
     try {
       const listing = await read(item);
       examined++;
+      timeouts = 0;
       listings.push(listing);
     } catch (e) {
       if (e instanceof FetchError) {
         if (e.kind === "request_limit") return { listings, rejected, examined, truncated: true };
         if (e.kind === "http_status" && [401, 403, 429].includes(e.status ?? 0)) throw e;
+        timeouts = e.kind === "timeout" ? timeouts + 1 : 0;
+        if (timeouts >= maxTimeoutsInARow) throw e;
       } else if (e instanceof AccessChallenge || !(e instanceof SourceError || e instanceof ZodError)) throw e;
       examined++;
       rejected++;

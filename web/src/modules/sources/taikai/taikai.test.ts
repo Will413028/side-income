@@ -47,10 +47,22 @@ describe("taikai", () => {
   it("keeps the amount unknown for a zero prize, a prize in decimals or a missing currency", async () => {
     const got = await read(page([challenge(1, { prize: 0 }), challenge(2, { prize: 4000, prizeDecimals: 2 }), challenge(3, { prizeCurrency: null }), challenge(4, { prize: "9" })]));
     expect(got.listings.map((l) => [l.budget_max, l.currency])).toEqual(Array(4).fill([null, null]));
+    expect(got.listings[1].extra).toMatchObject({ prize: 4000, prize_decimals: 2, prize_currency: "USD" });
   });
 
-  it("says the read is cut short when the site has more than the page shows", async () => {
-    expect((await read(page([challenge(1)], 279))).truncated).toBe(true);
+  it("reads a prize in a token", async () => {
+    const html = page([challenge(1)]).replace('"name":"USD"', '"name":"USDC"');
+    expect((await read(html)).listings[0]).toMatchObject({ budget_max: 100000, currency: "USDC" });
+  });
+
+  it("says the read is cut short only when the site has more and the oldest one shown is still open", async () => {
+    const closed = challenge(2, { isClosed: true });
+    expect([(await read(page([challenge(1)], 279))).truncated, (await read(page([challenge(1), closed], 279))).truncated, (await read(page([challenge(1)]))).truncated]).toEqual([true, false, false]);
+  });
+
+  it("keeps a hackathon listed twice once", async () => {
+    const got = await read(page([challenge(1), challenge(1), challenge(2)]));
+    expect(got.listings.map((l) => l.external_id)).toEqual([ID(1), ID(2)]);
   });
 
   it("sets aside a hackathon without an id, title, state or address", async () => {
@@ -67,6 +79,12 @@ describe("taikai", () => {
     beforeAll(async () => ({ db, close } = await freshPg()));
     afterAll(async () => close());
     beforeEach(async () => db.execute(sql`truncate listings cascade`));
+
+    it("marks an open hackathon gone once newer ones push it off the page", async () => {
+      await collectSource(db, "taikai", NOW, serving(page([challenge(1)])));
+      await collectSource(db, "taikai", NOW, serving(page([challenge(3), challenge(2, { isClosed: true })], 279)));
+      expect((await listingBy(db, "taikai", ID(1)))?.goneAt).not.toBeNull();
+    });
 
     it("marks a stored hackathon closed once the site does, and a repeated read changes nothing", async () => {
       expect((await collectSource(db, "taikai", NOW, serving(page([challenge(1)])))).intake).toMatchObject({ inserted: 1 });

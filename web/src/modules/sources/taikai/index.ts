@@ -11,7 +11,9 @@ import { SourceError, type Collected, type PageSourceSettings } from "../types";
 // the page's __NEXT_DATA__; measured 2026-12-23 in docs/plans/2026-11-20-opportunity-types/sources.md. The page
 // holds the 20 newest and its address has no paging. A hackathon has steps with a start and a name the organiser
 // words freely, and no submission deadline: the deadline stays unknown rather than guessed (Will 2026-12-24).
-// So closed hackathons are read too: `isClosed` is what takes a stored one off the list.
+// So `isClosed` is what ends a stored one, and leaving the page is (gone_at): the page is taken as every open
+// hackathon unless the oldest one it shows is open too (19 of the 20 were closed on 2026-12-23). An open one
+// older than the page's last is missed.
 
 export const ORIGIN = "https://taikai.network";
 export const LIST_URL = `${ORIGIN}/hackathons`;
@@ -52,27 +54,28 @@ export function normalize(cache: Cache, ref: unknown): ContestInput {
   const url = `${ORIGIN}/${org.slug}/hackathons/${c.slug}`;
   const currency = follow(cache, c.prizeCurrency).name;
   // What `prizeDecimals` does to the amount is not measured (0 on 19 of 20), so any other value is unknown.
-  const paid = typeof c.prize === "number" && Number.isSafeInteger(c.prize) && c.prize > 0 && c.prizeDecimals === 0 && typeof currency === "string" && /^[A-Z]{3}$/.test(currency);
+  const paid = typeof c.prize === "number" && Number.isSafeInteger(c.prize) && c.prize > 0 && c.prizeDecimals === 0 && typeof currency === "string" && /^[A-Z][A-Z0-9]{2,9}$/.test(currency);
   return parseContestInput({
     opportunity_type: "contest", external_id: c.id, title, company: typeof org.name === "string" && org.name.trim() ? org.name.trim() : null,
     description: typeof c.shortDescription === "string" && c.shortDescription.trim() ? c.shortDescription.trim() : null, url, canonical_url: url,
     budget_max: paid ? c.prize : null, currency: paid ? currency : null, prize_text: null,
     online: null, invite_only: null, hackathon: true, listing_closed: c.isClosed,
     deadline: null, registration_deadline: null,
-    extra: { step_starts: (Array.isArray(c.steps) ? c.steps : []).map((s) => awareInstant(follow(cache, s).startDate)).filter((s) => s !== null).sort() },
+    // The prize as the site gives it: the only trace of one that is not read as an amount.
+    extra: { prize: c.prize ?? null, prize_decimals: c.prizeDecimals ?? null, prize_currency: currency ?? null, step_starts: (Array.isArray(c.steps) ? c.steps : []).map((s) => awareInstant(follow(cache, s).startDate)).filter((s) => s !== null).sort() },
   });
 }
 
 export async function taikaiConnector(fetcher: Fetcher, _now: Date): Promise<Collected<ContestInput>> {
   const { cache, items, total } = parseList(pageHtml("taikai", (await fetcher.get(pageRequest(LIST_URL))).body));
   const kept = setAside(items, (ref) => normalize(cache, ref));
-  return { seen: items.length, listings: kept.listings, sourceKept: () => true, truncated: total > items.length, rejected: kept.rejected, examined: kept.examined };
+  const listings = [...new Map(kept.listings.map((l) => [l.external_id, l])).values()];
+  return { seen: items.length, listings, sourceKept: () => true, truncated: total > items.length && follow(cache, items.at(-1)).isClosed !== true, rejected: kept.rejected, examined: kept.examined };
 }
 
 export const TAIKAI_SETTINGS: Omit<PageSourceSettings, "order"> = {
   opportunityType: "contest",
   label: "Taikai", name: "taikai", connector: taikaiConnector,
   maxTier: "plain", minIntervalMs: 3_000, maxRequestsPerRun: 1,
-  // The page shows the 20 newest only: an older one that is not on it can still be open.
-  completeRead: false, disabled: null,
+  completeRead: true, disabled: null,
 };

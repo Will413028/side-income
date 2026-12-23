@@ -6,21 +6,25 @@ import { setAside } from "../shared/set-aside";
 import { awareInstant } from "../shared/time";
 import { SourceError, type Collected, type PageSourceSettings } from "../types";
 
-// Codabench (opportunity types plan step 6g-1, D18): the public JSON list of competitions, newest first,
-// then the detail of each one that states a reward; measured 2026-12-23 in
+// Codabench (opportunity types plan step 6g-1, D18): every page of the public JSON list of competitions, then
+// the detail of each one that states a reward; measured 2026-12-23 in
 // docs/plans/2026-11-20-opportunity-types/sources.md. Most entries are coursework, copies and tests without a
 // reward, so those are not read (Will 2026-12-24); an organiser who leaves the field empty is missed.
-// The list has no end date. The detail's `phases[]` have one each, or null for a phase left open.
-// Read scope: competitions created within WINDOW_DAYS. Older ones still open are mostly standing benchmarks.
+// The list has no end date. The detail's `phases[]` have one each, or null for a phase left open. The read is
+// the whole of what the source keeps, whatever its age, so a competition withdrawn or left without its reward
+// is marked gone: one without a deadline ends in no other way.
 
 export const ORIGIN = "https://www.codabench.org";
 export const PER_PAGE = 100;
 export const pageUrl = (page: number) => `${ORIGIN}/api/competitions/public/?page=${page}&page_size=${PER_PAGE}`;
 export const detailUrl = (id: number) => `${ORIGIN}/api/competitions/${id}/`;
-export const WINDOW_DAYS = 240;
-/** 540 competitions fell in the window on 2026-12-23 (6 pages), 60 of them with a reward. */
-export const MAX_PAGES = 12;
-export const MAX_DETAILS = 120;
+/** 17 pages on 2026-12-23. */
+export const MAX_PAGES = 30;
+/** 216 competitions stated a reward on 2026-12-23. */
+export const MAX_DETAILS = 400;
+/** The slowest of 25 details took 6.4 s; three in a row over this end the read, so a hanging site cannot use up the daily run. */
+const DETAIL_TIMEOUT_MS = 15_000;
+const MAX_TIMEOUTS_IN_A_ROW = 3;
 const MAX_BYTES = 4_000_000;
 
 /** Whether the organiser states a reward: the field's text, unless it says there is none. */
@@ -64,28 +68,34 @@ export function normalize(item: unknown, id: number): ContestInput {
   });
 }
 
-export async function codabenchConnector(fetcher: Fetcher, now: Date): Promise<Collected<ContestInput>> {
-  const get = async (url: string) => (await fetcher.get({ url, maxBytes: MAX_BYTES, timeoutMs: 30_000, headers: { "User-Agent": USER_AGENT, Accept: "application/json" } })).body;
-  const since = now.getTime() - WINDOW_DAYS * 86_400_000;
+/** More than half refused is a format change (services/collect holds the same line on the total, which the many list entries would hide). */
+function refuseMost(what: string, rejected: number, examined: number) {
+  if (rejected * 2 > examined) throw new SourceError(`codabench: ${rejected} of ${examined} ${what} refused`);
+}
+
+export async function codabenchConnector(fetcher: Fetcher, _now: Date): Promise<Collected<ContestInput>> {
+  const get = async (url: string, timeoutMs = 30_000) => (await fetcher.get({ url, maxBytes: MAX_BYTES, timeoutMs, headers: { "User-Agent": USER_AGENT, Accept: "application/json" } })).body;
   const ids = new Set<number>();
-  let refused = 0, done = false;
-  for (let page = 1; page <= MAX_PAGES && !done; page++) {
-    const { entries, more } = parsePage(await get(pageUrl(page)));
-    let older = false;
-    refused += setAside(entries, (e) => {
-      const created = isObject(e) ? awareInstant(e.created_when) : null;
-      if (!isObject(e) || !Number.isSafeInteger(e.id) || (e.id as number) <= 0 || created === null) throw new SourceError("codabench: entry without an id or date");
-      if (Date.parse(created) < since) older = true;
-      else if (hasReward(e.reward)) ids.add(e.id as number);
+  let refused = 0, entries = 0, more = true;
+  for (let page = 1; page <= MAX_PAGES && more; page++) {
+    const read = parsePage(await get(pageUrl(page)));
+    refused += setAside(read.entries, (e) => {
+      if (!isObject(e) || !Number.isSafeInteger(e.id) || (e.id as number) <= 0) throw new SourceError("codabench: entry without an id");
+      if (e.reward !== null && typeof e.reward !== "string") throw new SourceError("codabench: entry without a reward field");
+      if (hasReward(e.reward)) ids.add(e.id as number);
     }).rejected;
-    done = older || !more;
+    entries += read.entries.length;
+    more = read.more;
   }
+  if (!entries) throw new SourceError("codabench: no competitions on the list");
+  refuseMost("list entries", refused, entries);
   const wanted = [...ids];
-  const details = await readDetails(wanted.slice(0, MAX_DETAILS), async (id) => normalize(json(await get(detailUrl(id))), id));
+  const details = await readDetails(wanted.slice(0, MAX_DETAILS), async (id) => normalize(json(await get(detailUrl(id), DETAIL_TIMEOUT_MS)), id), MAX_TIMEOUTS_IN_A_ROW);
+  refuseMost("details", details.rejected, details.examined);
   return {
     seen: wanted.length, listings: details.listings, sourceKept: () => true,
-    truncated: !done || wanted.length > MAX_DETAILS || details.truncated,
-    rejected: refused + details.rejected, examined: refused + details.examined,
+    truncated: more || wanted.length > MAX_DETAILS || details.truncated,
+    rejected: refused + details.rejected, examined: entries + details.examined,
   };
 }
 
@@ -93,6 +103,5 @@ export const CODABENCH_SETTINGS: Omit<PageSourceSettings, "order"> = {
   opportunityType: "contest",
   label: "Codabench", name: "codabench", connector: codabenchConnector,
   maxTier: "plain", minIntervalMs: 1_000, maxRequestsPerRun: MAX_PAGES + MAX_DETAILS,
-  // Only competitions of the window with a stated reward are read: one that leaves the read can still be open.
-  completeRead: false, disabled: null,
+  completeRead: true, disabled: null,
 };

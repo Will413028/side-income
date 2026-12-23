@@ -27,7 +27,7 @@ describe("source catalog", () => {
   });
 
   it("marks complete reads only for sources whose one read pages through the whole board (plan D9)", () => {
-    expect(SOURCES.filter((s) => s.completeRead).map((s) => s.name)).toEqual(["arbeitnow", "devpost", "mlcontests", "zindi", "drivendata", "crunchdao", "superteam", "unstop", "aicrowd", "devfolio"]);
+    expect(SOURCES.filter((s) => s.completeRead).map((s) => s.name)).toEqual(["arbeitnow", "devpost", "mlcontests", "zindi", "drivendata", "crunchdao", "superteam", "unstop", "aicrowd", "devfolio", "codabench", "taikai"]);
   });
 
   it("gives every source one opportunity type: jobs, and the contest sources (opportunity types plan D1)", () => {
