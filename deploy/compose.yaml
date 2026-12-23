@@ -74,8 +74,8 @@ services:
   browser:
     image: ${APP_IMAGE:?set APP_IMAGE in the env file}-browser
     profiles: [jobs]
-    # Pages render times in the browser's zone; 獎金獵人's zone-free times are read as UTC (opportunity
-    # types plan D16), so the zone is fixed here and deploy/check-compose.mjs keeps it.
+    # Pages render times in the browser's zone, so the zone is fixed here and deploy/check-compose.mjs
+    # keeps it (opportunity types plan D16; since 2026-12-23 no source reads a rendered zone-free time).
     environment:
       TZ: UTC
     networks: [browser]

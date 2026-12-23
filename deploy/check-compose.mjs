@@ -37,7 +37,7 @@ const networksOf = (service) => {
 const unit = readFileSync(new URL("./systemd/side-income-daily.service", import.meta.url), "utf8");
 const browser = compose.services?.browser;
 if (browser) {
-  // D16 (opportunity types plan): bhuntr reads the times a page renders as UTC.
+  // D16 (opportunity types plan): the times a page renders are UTC.
   const tz = Array.isArray(browser.environment) ? browser.environment.find((e) => String(e).startsWith("TZ="))?.slice(3) : browser.environment?.TZ;
   if (tz !== "UTC") problems.push(`browser: TZ must be UTC (is ${tz ?? "unset"})`);
 }
