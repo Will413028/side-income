@@ -6,11 +6,11 @@ import type { PgDb } from "@/db/pg/client";
 import { listingBy } from "@/modules/listings/public";
 import { FetchError, type Fetcher } from "@/platform/fetch";
 import { collectSource } from "@/services/collect";
-import { BHUNTR_SETTINGS, bhuntrConnector, DETAIL_WAIT, idOf, LIST_WAIT, LIST_URL, MAX_DETAILS, organiserOf, periodEnd, prizeOf, scan } from ".";
+import { BHUNTR_SETTINGS, bhuntrConnector, idOf, LIST_WAIT, LIST_URL, MAX_DETAILS, organiserOf, periodEnd, prizeOf, scan } from ".";
 import { freshPg } from "../../../../tests/helpers/pg";
 
 // Opportunity types plan step 6c-1. fixtures/ is the connector's ground truth: synthetic pages shaped on the
-// rendered list and detail pages measured on the VM 2026-11-22 (no captured page).
+// rendered list page measured on the VM 2026-11-22 and the detail pages measured 2026-12-23 (no captured page).
 
 const fixture = (f: string) => readFileSync(path.join(import.meta.dirname, "fixtures", f), "utf8");
 const detailUrl = (id: string) => `https://bhuntr.com/tw/competitions/${id}`;
@@ -22,21 +22,34 @@ const serving = (pages: Record<string, string>): Fetcher & { urls: string[] } =>
     get requests() {
       return urls.length;
     },
-    async get({ url }) {
+    async get({ url, waitFor }) {
       urls.push(url);
       if (!Object.hasOwn(pages, url)) throw new FetchError("network", "unknown url");
+      // The render service answers 422 when an awaited text is not on the page (the 2026-12-19 failure).
+      if (waitFor?.startsWith("text=") && !pages[url].includes(waitFor.slice(5))) throw new FetchError("browser_tier", "waitFor selector never appeared", 422);
       return { status: 200, body: new TextEncoder().encode(pages[url]), tier: "browser" };
     },
   };
 };
+/** A detail page whose JSON-LD WebPage is about these events: [name after the title, endDate]. */
+const about = (...events: [string, string?][]) => `<script type="application/ld+json">${JSON.stringify({ "@graph": [{ "@type": "WebPage", about: events.map(([name, endDate]) => ({ "@type": "Event", name: `範例 · ${name}`, endDate })) }] })}</script>`;
 const site = (list = fixture("list.html"), detail = fixture("detail.html")) => ({
   [LIST_URL]: list, [detailUrl("aaaaaaaaaaaaaaaaa1")]: detail, [detailUrl("aaaaaaaaaaaaaaaaa2")]: detail,
 });
 
 describe("bhuntr readers", () => {
-  it("reads the period's end as UTC (the browser service renders in UTC, D16), and nothing else", () => {
-    expect(periodEnd("徵件期間 2026-10-22 02:00 至 2026-11-30 15:59 其他")).toBe("2026-11-30T15:59:00.000Z");
-    expect([periodEnd("徵件期間 2026-10-22 02:00 至 2026-02-30 15:59"), periodEnd("徵件期間 2026-10-22 至 2026-11-30"), periodEnd("no period")]).toEqual([null, null, null]);
+  it("reads the submission period's end as an instant, and no other event's", () => {
+    expect(periodEnd(fixture("detail.html"))).toBe("2026-11-30T15:59:00.000Z");
+    expect(periodEnd(about(["收件期間", "2026-11-30T23:59:59+08:00"]))).toBe("2026-11-30T15:59:59.000Z");
+    expect([about(["投票期間", "2026-12-20T15:59:00Z"]), about(["收件期間"]), "no data", '<script type="application/ld+json">not json</script>'].map(periodEnd)).toEqual([null, null, null, null]);
+  });
+
+  it("keeps an end without a zone or that is no real time unknown", () => {
+    expect(["2026-11-30T15:59:00", "2026-11-30", "2026-02-30T15:59:00Z", "2026-11-30T25:00:00Z", "soon"].map((end) => periodEnd(about(["收件期間", end])))).toEqual([null, null, null, null, null]);
+  });
+
+  it("takes the latest end when each category has its own submission period", () => {
+    expect(periodEnd(about(["收件期間 · 學生組", "2026-11-30T10:00:00Z"], ["收件期間 · 社會組", "2026-12-15T15:59:00Z"], ["收件期間 · 幼兒組", "2026-12-01T00:00:00Z"], ["投票期間", "2027-02-01T00:00:00Z"]))).toBe("2026-12-15T15:59:00.000Z");
   });
 
   it("reads the prize in TWD and keeps other text without an amount", () => {
@@ -53,9 +66,8 @@ describe("bhuntr readers", () => {
 });
 
 describe("bhuntr pages", () => {
-  it("waits for visible elements: the render service waits until its selector is visible, which a script never is", () => {
-    for (const sel of [LIST_WAIT, DETAIL_WAIT]) expect(sel).not.toMatch(/^\s*(script|meta|link|head|style|template)\b/i);
-    expect(DETAIL_WAIT).toBe("text=徵件期間");
+  it("waits for a visible element on the list page: the render service never sees a script as visible", () => {
+    expect(LIST_WAIT).not.toMatch(/^\s*(script|meta|link|head|style|template)\b/i);
   });
 
   it("renders the list, then only the open cards' pages, and keeps their end, organiser and prize", async () => {
@@ -76,19 +88,6 @@ describe("bhuntr pages", () => {
 
   it("fails the run when no page read shows its period (the layout or the render changed)", async () => {
     await expect(scan(serving(site(undefined, "<html><body>changed</body></html>")))).rejects.toThrow(/no detail page shows its period/);
-  });
-
-  it("reads one period per category after each category's name, takes the latest end, and stops at the next period label", () => {
-    expect(periodEnd("徵件期間 學生組 2026-08-31 16:00 至 2026-11-30 10:00 社會組 2026-08-31 16:00 至 2026-12-15 15:59 評選期間 2027-01-01 00:00 至 2027-02-01 00:00")).toBe("2026-12-15T15:59:00.000Z");
-    expect(periodEnd("徵件期間 2026-06-11 16:00 至 2026-09-28 15:59 評選期間 2026-11-20 04:00 至 2026-12-20 04:00")).toBe("2026-09-28T15:59:00.000Z");
-  });
-
-  it("skips the label where it appears in prose before the field", () => {
-    expect(periodEnd("請於徵件期間內上傳作品。 徵件期間 2026-10-22 02:00 至 2026-11-30 15:59")).toBe("2026-11-30T15:59:00.000Z");
-  });
-
-  it("reads a period whose date and time sit in separate elements", () => {
-    expect(periodEnd("徵件期間2026-10-2202:00至2026-11-3015:59評選期間2027-01-0100:00至2027-02-0100:00")).toBe("2026-11-30T15:59:00.000Z");
   });
 
   it("fails the run when no card shows a timeline badge", async () => {
