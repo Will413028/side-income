@@ -1,5 +1,5 @@
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
-import type { Fetcher } from "@/platform/fetch";
+import { FetchError, type Fetcher } from "@/platform/fetch";
 import { readDetails, USER_AGENT } from "../shared/job-pages";
 import { codePoints, isObject } from "../shared/json";
 import { setAside } from "../shared/set-aside";
@@ -22,9 +22,14 @@ export const detailUrl = (id: number) => `${ORIGIN}/api/competitions/${id}/`;
 export const MAX_PAGES = 30;
 /** 216 competitions stated a reward on 2026-12-23. */
 export const MAX_DETAILS = 400;
-/** The slowest of 25 details took 6.4 s; three in a row over this end the read, so a hanging site cannot use up the daily run. */
-const DETAIL_TIMEOUT_MS = 15_000;
-const MAX_TIMEOUTS_IN_A_ROW = 3;
+/**
+ * The site stalls at random: 3 of 9 requests from the VM and 3 of 9 from the development machine did not
+ * answer in 12 s on 2026-12-24, and the same addresses answered in 1.5 to 10 s when asked again. So a stalled
+ * request is sent again, and the whole read has a budget (the daily run ends after 60 minutes).
+ */
+const REQUEST_TIMEOUT_MS = 12_000;
+const TRIES = 3;
+export const BUDGET_MS = 10 * 60_000;
 const MAX_BYTES = 4_000_000;
 
 /** Whether the organiser states a reward: the field's text, unless it says there is none. */
@@ -73,8 +78,19 @@ function refuseMost(what: string, rejected: number, examined: number) {
   if (rejected * 2 > examined) throw new SourceError(`codabench: ${rejected} of ${examined} ${what} refused`);
 }
 
-export async function codabenchConnector(fetcher: Fetcher, _now: Date): Promise<Collected<ContestInput>> {
-  const get = async (url: string, timeoutMs = 30_000) => (await fetcher.get({ url, maxBytes: MAX_BYTES, timeoutMs, headers: { "User-Agent": USER_AGENT, Accept: "application/json" } })).body;
+export async function codabenchConnector(fetcher: Fetcher, _now: Date, clock: () => number = Date.now): Promise<Collected<ContestInput>> {
+  const started = clock();
+  const get = async (url: string) => {
+    for (let attempt = 1; ; attempt++) {
+      // request_limit: readDetails stops there and keeps what was read; on the list it fails the run, without a daily retry.
+      if (clock() - started > BUDGET_MS) throw new FetchError("request_limit", "codabench: read over its time budget");
+      try {
+        return (await fetcher.get({ url, maxBytes: MAX_BYTES, timeoutMs: REQUEST_TIMEOUT_MS, headers: { "User-Agent": USER_AGENT, Accept: "application/json" } })).body;
+      } catch (e) {
+        if (!(e instanceof FetchError && e.kind === "timeout") || attempt === TRIES) throw e;
+      }
+    }
+  };
   const ids = new Set<number>();
   let refused = 0, entries = 0, more = true;
   for (let page = 1; page <= MAX_PAGES && more; page++) {
@@ -90,10 +106,12 @@ export async function codabenchConnector(fetcher: Fetcher, _now: Date): Promise<
   if (!entries) throw new SourceError("codabench: no competitions on the list");
   refuseMost("list entries", refused, entries);
   const wanted = [...ids];
-  const details = await readDetails(wanted.slice(0, MAX_DETAILS), async (id) => normalize(json(await get(detailUrl(id), DETAIL_TIMEOUT_MS)), id), MAX_TIMEOUTS_IN_A_ROW);
+  const details = await readDetails(wanted.slice(0, MAX_DETAILS), async (id) => normalize(json(await get(detailUrl(id))), id));
   refuseMost("details", details.rejected, details.examined);
   return {
     seen: wanted.length, listings: details.listings, sourceKept: () => true,
+    // The list alone says which competitions are still public, whether or not each detail was read.
+    present: more || refused ? undefined : wanted.map(String),
     truncated: more || wanted.length > MAX_DETAILS || details.truncated,
     rejected: refused + details.rejected, examined: entries + details.examined,
   };
@@ -102,6 +120,6 @@ export async function codabenchConnector(fetcher: Fetcher, _now: Date): Promise<
 export const CODABENCH_SETTINGS: Omit<PageSourceSettings, "order"> = {
   opportunityType: "contest",
   label: "Codabench", name: "codabench", connector: codabenchConnector,
-  maxTier: "plain", minIntervalMs: 1_000, maxRequestsPerRun: MAX_PAGES + MAX_DETAILS,
+  maxTier: "plain", minIntervalMs: 1_000, maxRequestsPerRun: TRIES * (MAX_PAGES + MAX_DETAILS),
   completeRead: true, disabled: null,
 };

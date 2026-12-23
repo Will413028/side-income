@@ -19,6 +19,12 @@ export type Collected<L extends ListingInput = ListingInput> = {
    * both ways); services/collect only ever passes a rule the listings of its own read.
    */
   sourceKept(l: L): boolean;
+  /**
+   * The external_id of everything the source still shows, for a connector that reads a whole index and then
+   * details that can fail: it decides what left the source instead of `listings`, `truncated` and `rejected`.
+   * Give it only when the whole index was read and no entry of it was refused.
+   */
+  present?: readonly string[];
   /** The read stopped at the source's read cap before the source's end (old `partial`): what was read is written, the run records it. */
   truncated?: boolean;
   /**

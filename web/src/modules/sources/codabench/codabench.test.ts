@@ -4,7 +4,7 @@ import type { PgDb } from "@/db/pg/client";
 import { listingBy } from "@/modules/listings/public";
 import { FetchError, type Fetcher } from "@/platform/fetch";
 import { collectSource } from "@/services/collect";
-import { CODABENCH_SETTINGS, codabenchConnector, deadlineOf, detailUrl, hasReward, MAX_DETAILS, MAX_PAGES, normalize, pageUrl, parsePage } from ".";
+import { BUDGET_MS, CODABENCH_SETTINGS, codabenchConnector, deadlineOf, detailUrl, hasReward, MAX_DETAILS, MAX_PAGES, normalize, pageUrl, parsePage } from ".";
 import { freshPg } from "../../../../tests/helpers/pg";
 
 // Opportunity types plan step 6g-1. Synthetic competitions shaped on the fields measured 2026-12-23
@@ -112,10 +112,27 @@ describe("codabench scan", () => {
     expect([got.stored, got.rejected]).toEqual([1, 3]);
   });
 
-  it("stops after three details in a row time out", async () => {
-    const f = serving({ [pageUrl(1)]: list([9, 8, 7, 6, 5].map((i) => entry(i))), [detailUrl(9)]: detail(9), ...Object.fromEntries([8, 7, 6, 5].map((i) => [detailUrl(i), new FetchError("timeout", "slow")])) });
-    await expect(codabenchConnector(f, NOW)).rejects.toThrow(/slow/);
-    expect(f.urls.at(-1)).toBe(detailUrl(6));
+  it("asks again when the site stalls, for a list page and a detail, and gives a detail up after three tries", async () => {
+    const pages: Record<string, Page> = { [pageUrl(1)]: list([entry(9), entry(8), entry(7)]), [detailUrl(9)]: detail(9), [detailUrl(8)]: detail(8), [detailUrl(7)]: detail(7) };
+    const stalls = new Map([[pageUrl(1), 1], [detailUrl(9), 2], [detailUrl(8), 3]]);
+    const inner = serving(pages), urls: string[] = [];
+    const f: Fetcher = { requests: 0, async get(req) {
+      urls.push(req.url);
+      const left = stalls.get(req.url) ?? 0;
+      if (left > 0) { stalls.set(req.url, left - 1); throw new FetchError("timeout", "stalled"); }
+      return inner.get(req);
+    } };
+    const got = await codabenchConnector(f, NOW);
+    expect([got.listings.map((l) => l.external_id), got.rejected]).toEqual([["9", "7"], 1]);
+    expect([pageUrl(1), detailUrl(9), detailUrl(8)].map((u) => urls.filter((x) => x === u).length)).toEqual([2, 3, 3]);
+  });
+
+  it("stops at its time budget, keeps what it read and says so; a list it cannot finish in time fails the run", async () => {
+    const site = { [pageUrl(1)]: list([entry(9), entry(8), entry(7)]), [detailUrl(9)]: detail(9), [detailUrl(8)]: detail(8), [detailUrl(7)]: detail(7) };
+    const times = (...at: number[]) => () => at.shift() ?? BUDGET_MS + 1;
+    const got = await codabenchConnector(serving(site), NOW, times(0, 0, 1));
+    expect([got.listings.map((l) => l.external_id), got.truncated, got.present]).toEqual([["9"], true, ["9", "8", "7"]]);
+    await expect(codabenchConnector(serving(site), NOW, times(0))).rejects.toMatchObject({ kind: "request_limit", transient: false });
   });
 
   it("fails the run when the site refuses a detail", async () => {
@@ -129,7 +146,7 @@ describe("codabench scan", () => {
     const pages = Object.fromEntries(Array.from({ length: MAX_PAGES }, (_, i) => [pageUrl(i + 1), list([entry(i + 1, { reward: "" })], "next")]));
     const f = serving(pages);
     expect((await codabenchConnector(f, NOW)).truncated).toBe(true);
-    expect([f.urls.length, CODABENCH_SETTINGS.maxRequestsPerRun]).toEqual([MAX_PAGES, MAX_PAGES + MAX_DETAILS]);
+    expect([f.urls.length, CODABENCH_SETTINGS.maxRequestsPerRun]).toEqual([MAX_PAGES, 3 * (MAX_PAGES + MAX_DETAILS)]);
   });
 });
 
@@ -139,6 +156,20 @@ describe("codabench through intake", () => {
     await collectSource(db, "codabench", NOW, serving({ [pageUrl(1)]: list([entry(8)]), [detailUrl(8)]: detail(8) }));
     expect((await listingBy(db, "codabench", "9"))?.goneAt).not.toBeNull();
     expect((await listingBy(db, "codabench", "8"))?.goneAt).toBeNull();
+  });
+
+  it("keeps a competition still on the list whose detail fails, and still marks the withdrawn one gone", async () => {
+    const later = new Date(NOW.getTime() + 86_400_000);
+    await collectSource(db, "codabench", NOW, serving({ [pageUrl(1)]: list([entry(9), entry(8), entry(7)]), ...Object.fromEntries([9, 8, 7].map((i) => [detailUrl(i), detail(i)])) }));
+    await collectSource(db, "codabench", later, serving({ [pageUrl(1)]: list([entry(8), entry(7)]), [detailUrl(8)]: new FetchError("http_status", "HTTP 500", 500), [detailUrl(7)]: detail(7) }));
+    expect(await listingBy(db, "codabench", "9")).toMatchObject({ goneAt: later, lastSeenAt: NOW });
+    expect(await listingBy(db, "codabench", "8")).toMatchObject({ goneAt: null, lastSeenAt: later, deadlineKind: "instant" });
+  });
+
+  it("marks nothing gone when a list entry was refused: it may be the missing one", async () => {
+    await collectSource(db, "codabench", NOW, serving({ [pageUrl(1)]: list([entry(9), entry(8)]), [detailUrl(9)]: detail(9), [detailUrl(8)]: detail(8) }));
+    await collectSource(db, "codabench", NOW, serving({ [pageUrl(1)]: list([entry(8), entry(0), entry(7, { reward: "" })]), [detailUrl(8)]: detail(8) }));
+    expect((await listingBy(db, "codabench", "9"))?.goneAt).toBeNull();
   });
 
   it("stores a contest, and a second read inserts no rows", async () => {
