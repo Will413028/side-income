@@ -1,6 +1,6 @@
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
-import { codePoints, isObject } from "../shared/json";
+import { codePoints, decodeJson, isObject, textOr } from "../shared/json";
 import { USER_AGENT } from "../shared/job-pages";
 import { setAside } from "../shared/set-aside";
 import { awareInstant, parseIsoTime } from "../shared/time";
@@ -31,8 +31,6 @@ const UUID_RE = /^[0-9a-f]{32}$/;
 const SLUG_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const MAX_DESCRIPTION_CODEPOINTS = 15_000;
 
-const textOr = (v: unknown, max: number): string | null =>
-  typeof v === "string" && v.trim() && codePoints(v) <= max ? v.trim() : null;
 
 /** A hackathon's subdomain page `https://<slug>.devfolio.co/`, validated with the standard URL parser. */
 export function contestUrl(slug: unknown): string {
@@ -118,12 +116,11 @@ export function normalize(item: unknown, filter: DevfolioFilter = "application_o
     listing_closed: item.status === "publish" ? false : null,
     published_at: null,
     deadline: deadlineOf(item.ends_at),
-    registration_deadline: null,
+    registration_closes_at: awareInstant(setting.reg_ends_at),
     extra: {
       filter,
       starts_at: awareInstant(item.starts_at),
       registration_starts_at: awareInstant(setting.reg_starts_at),
-      registration_closes_at: awareInstant(setting.reg_ends_at),
       timezone: textOr(item.timezone, 100),
       is_hybrid: typeof setting.is_hybrid === "boolean" ? setting.is_hybrid : null,
       application_review: typeof setting.review === "boolean" ? setting.review : null,
@@ -137,12 +134,7 @@ export function normalize(item: unknown, filter: DevfolioFilter = "application_o
 
 /** One API page: its entries, total count, and page count. */
 export function parsePage(body: Uint8Array): { entries: unknown[]; count: number; pages: number } {
-  let data: unknown;
-  try {
-    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-  } catch {
-    throw new SourceError("devfolio: page is not JSON");
-  }
+  const data = decodeJson(body, "devfolio: page");
   if (!isObject(data) || !Array.isArray(data.result) || data.result.length > PER_PAGE) {
     throw new SourceError("devfolio: invalid API envelope");
   }

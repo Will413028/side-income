@@ -1,4 +1,4 @@
-import { and, desc, eq, gte, inArray, lt, max } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lt, max, notInArray } from "drizzle-orm";
 import type { PgDb } from "@/db/pg/client";
 import { runs, runSources } from "@/db/pg/schema";
 import type { Tier } from "@/platform/fetch";
@@ -73,11 +73,23 @@ export async function latestRuns(db: PgDb): Promise<{ run: RunRow | null; source
 }
 
 
+/** Records a read that is not the daily run's (an external source) on the latest run, nothing when no run exists yet. A failure
+ * leaves that run's `ok` row in place, as the daily run does: retention and the pages go by the last success. */
+export async function recordExternal(db: PgDb, r: SourceRecord): Promise<void> {
+  const [run] = await db.select({ id: runs.id }).from(runs).orderBy(desc(runs.localDate)).limit(1);
+  if (!run) return;
+  if (r.status === "failed") {
+    const [ok] = await db.select({ source: runSources.source }).from(runSources).where(and(eq(runSources.runId, run.id), eq(runSources.source, r.source), eq(runSources.status, "ok")));
+    if (ok) return;
+  }
+  await recordSource(db, run.id, r);
+}
+
 /**
- * When a source last finished `ok`, or null when none has (plan step 6b). Not the run's status: one failing
+ * When a source other than `except` last finished `ok`, or null when none has (plan step 6b). Not the run's status: one failing
  * source marks the whole run `failed` while the schedule is fine, and the notice asks "has the schedule stopped".
  */
-export async function lastSourceOkAt(db: PgDb): Promise<Date | null> {
-  const [row] = await db.select({ at: max(runSources.finishedAt) }).from(runSources).where(eq(runSources.status, "ok"));
+export async function lastSourceOkAt(db: PgDb, except: readonly string[] = []): Promise<Date | null> {
+  const [row] = await db.select({ at: max(runSources.finishedAt) }).from(runSources).where(and(eq(runSources.status, "ok"), notInArray(runSources.source, [...except])));
   return row?.at ?? null;
 }

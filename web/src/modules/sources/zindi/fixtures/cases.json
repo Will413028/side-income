@@ -40,9 +40,9 @@
      "at": "2026-12-13T04:59:00.000Z"
     },
     "registration_deadline": null,
+    "registration_closes_at": null,
     "extra": {
      "reward_type": "prize",
-     "entries_close_at": null,
      "beginner_friendly": true
     }
    },
@@ -296,14 +296,10 @@
     "participations_count": 120
    },
    "expect": {
-    "field": "extra",
-    "value": {
-     "reward_type": "prize",
-     "entries_close_at": "2026-12-06T23:59:00.000Z",
-     "beginner_friendly": true
-    }
+    "field": "registration_closes_at",
+    "value": "2026-12-06T23:59:00.000Z"
    },
-   "why": "entries close: the instant is kept in extra, not as a date"
+   "why": "entries close: the instant is kept as given, not as a date"
   },
   {
    "payload": {

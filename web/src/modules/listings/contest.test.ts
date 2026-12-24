@@ -56,6 +56,15 @@ describe("contest intake", () => {
     expect(await intakeListings(db, "devpost", batch, "page", new Date(NOW.getTime() + 1000), CONTESTS)).toEqual({ inserted: 0, updated: 0, unchanged: 2, versioned: 0 });
   });
 
+  it("stores the instant registration closes beside the day, and counts what a complete read lost and got back", async () => {
+    const a = contest("a", { registration_closes_at: "2026-12-01T18:30:00Z" }), b = contest("b");
+    await intakeListings(db, "devpost", [a, b], "page", NOW, CONTESTS);
+    expect(await listingBy(db, "devpost", "a")).toMatchObject({ registrationClosesAt: new Date("2026-12-01T18:30:00Z"), registrationDeadline: null });
+    expect(await intakeListings(db, "devpost", [b], "page", NOW, { ...CONTESTS, complete: true })).toMatchObject({ unchanged: 1, gone: 1 });
+    expect(await intakeListings(db, "devpost", [a, b], "page", NOW, { ...CONTESTS, complete: true })).toEqual({ inserted: 0, updated: 0, unchanged: 2, versioned: 0, returned: 1 });
+    expect(() => parseListingInput(contest("c", { registration_closes_at: "2026-12-01" }))).toThrow();
+  });
+
   it("refuses a batch whose listing is of another type than its source's (the fingerprint relies on one type per source)", async () => {
     await expect(intakeListings(db, "devpost", [job("a")], "page", NOW, CONTESTS)).rejects.toThrow(/devpost.*contest/);
     await expect(intakeListings(db, "jobicy", [contest("a")], "page", NOW)).rejects.toThrow(/jobicy.*job/);

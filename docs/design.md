@@ -55,7 +55,7 @@ deploy/         compose、Dockerfile、systemd 單元、deploy.sh
 
 | 模組 | 責任 |
 |---|---|
-| `sources` | 來源目錄（`catalog.ts`：名稱、讀取層級、請求上限、`completeRead`、`disabled` 原因）與各來源的 connector，含信件來源（`sources/mail/`） |
+| `sources` | 來源目錄（`catalog.ts`：名稱、讀取層級、請求上限、`completeRead`、`disabled` 原因、由外部主機送入的 `external`）與各來源的 connector，含信件來源（`sources/mail/`） |
 | `listings` | 職缺合約、收案寫入、內容版本、保留期刪除 |
 | `evaluation` | 條件評估、排序、清單查詢 |
 | `review` | 收藏／略過與設定的寫入（revision 防過期覆寫） |

@@ -206,7 +206,7 @@ describe("per-type column rules (opportunity types plan D10, step 5c-2)", () => 
     await intakeListings(db, "tasker", [job("2", { title: "Changed" })], "mail");
     for (const table of ["listings", "listing_versions"]) {
       const t = sql.raw(table);
-      for (const set of ["registration_deadline = '2026-12-01'", "prize_text = '$1'", "online = true", "invite_only = false", "hackathon = false"]) {
+      for (const set of ["registration_deadline = '2026-12-01'", "registration_closes_at = '2026-12-01T00:00:00Z'", "prize_text = '$1'", "online = true", "invite_only = false", "hackathon = false"]) {
         await expect(db.execute(sql`update ${t} set ${sql.raw(set)}`)).rejects.toMatchObject({ cause: { constraint: `${table}_contest_columns` } });
       }
     }

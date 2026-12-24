@@ -1,6 +1,6 @@
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
-import { codePoints, isObject } from "../shared/json";
+import { codePoints, decodeJson, isObject, textOr } from "../shared/json";
 import { setAside } from "../shared/set-aside";
 import { awareInstant } from "../shared/time";
 import { SourceError, type Collected, type PageSourceSettings } from "../types";
@@ -10,8 +10,8 @@ import { SourceError, type Collected, type PageSourceSettings } from "../types";
 // (the longer rule wins over `Disallow: /api/*`, RFC 9309). Only hackathons (Will 2026-12-13): the
 // competitions search adds campus quizzes and case competitions. From 2026-12-15, CloudFront blocked the
 // VM at `plain`, `browser_like` (pages 2–3), and `stealth` (cold-start and same-session, 2026-12-17), and
-// also blocks the project's custom User-Agent even on residential IPs. Consequently `unstop` is disabled
-// on VM daily runs in catalog.ts and fed from a residential host via `scripts/fetch-source-stdout.ts`,
+// also blocks the project's custom User-Agent even on residential IPs. Consequently `unstop` is `external`
+// in catalog.ts (the VM's daily run skips it) and fed from a residential host via `scripts/fetch-source-stdout.ts`,
 // posted to /sources/unstop/pages, at `plain` tier with `{ Accept: "application/json" }` only (no custom
 // User-Agent). A page may hold fewer entries than asked and `total` counts a few more than any read
 // returns (205 stated, 200 read, measured), so the read ends at the list's `last_page`, not at a short
@@ -26,7 +26,6 @@ export const MAX_PAGES = 5;
 const MAX_BYTES = 8_000_000;
 const PAGE_PATH = /^hackathons\/[a-z0-9][a-z0-9-]{0,299}$/;
 
-const textOr = (v: unknown, max: number) => (typeof v === "string" && v.trim() && codePoints(v) <= max ? v.trim() : null);
 
 /**
  * The prizes as listed: each rank with its cash amount and currency code, or its words for a prize in kind.
@@ -92,13 +91,10 @@ export function normalize(item: unknown): ContestInput {
     hackathon: true,
     listing_closed: item.regn_open === 1 ? false : item.regn_open === 0 ? true : null,
     deadline,
-    // Registration closes at an instant; the contract's registration deadline is a date (to the end of its
-    // day in Taipei, rebuild plan D7), which would overstate it, so the instant is kept in `extra`.
-    registration_deadline: null,
+    registration_closes_at: awareInstant(regn.end_regn_dt),
     extra: {
       region: textOr(item.region, 50),
       registration_fee: typeof item.isPaid === "boolean" ? item.isPaid : null,
-      registration_closes_at: awareInstant(regn.end_regn_dt),
       team_size: Number.isSafeInteger(min) && Number.isSafeInteger(max) ? [min, max] : null,
       eligible,
       eligibility: textOr(regn.eligibility, 2000),
@@ -108,12 +104,7 @@ export function normalize(item: unknown): ContestInput {
 
 /** One API page: its entries and the list's last page. */
 export function parsePage(body: Uint8Array): { entries: unknown[]; lastPage: number; total: number } {
-  let data: unknown;
-  try {
-    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-  } catch {
-    throw new SourceError("unstop: page is not JSON");
-  }
+  const data = decodeJson(body, "unstop: page");
   const page = isObject(data) ? data.data : null;
   if (!isObject(page) || !Array.isArray(page.data) || page.data.length > PER_PAGE) throw new SourceError("unstop: invalid API envelope");
   const lastPage = page.last_page;

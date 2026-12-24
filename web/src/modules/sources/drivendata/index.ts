@@ -1,6 +1,7 @@
 import { load } from "cheerio";
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
+import { lastById } from "../shared/embedded";
 import { codePoints } from "../shared/json";
 import { htmlText } from "../shared/html";
 import { pageHtml, pageRequest } from "../shared/job-pages";
@@ -138,7 +139,7 @@ export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: 
   for (const url of pages.slice(0, MAX_DETAILS)) ends.set(url, endOf(htmlText(pageHtml("drivendata", (await fetcher.get(pageRequest(url))).body))));
   const kept = setAside(open, (c) => normalize(c, ends.get(ownPage(c) ?? "") ?? null));
   // A competition shown twice (a featured block and the grid) is kept once, as last read.
-  const listings = [...new Map(kept.listings.map((l) => [l.external_id, l])).values()];
+  const listings = lastById(kept.listings);
   return { seen: open.length, listings, truncated: pages.length > MAX_DETAILS, rejected: kept.rejected, examined: kept.examined };
 }
 

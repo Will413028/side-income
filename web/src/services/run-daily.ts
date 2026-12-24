@@ -1,9 +1,10 @@
 import type { PgDb } from "@/db/pg/client";
 import { pruneListings, reevaluateStale, RETENTION_DAYS } from "@/modules/listings/public";
 import { finishRun, openRun, recordSource, sourcesReadSince, taipeiDate, type RunCounts } from "@/modules/runs/public";
-import { pruneMailMessages, SOURCES, SourceError, type SourceSettings } from "@/modules/sources/public";
+import { pruneMailMessages, SOURCES, type SourceSettings } from "@/modules/sources/public";
 import { FetchError } from "@/platform/fetch";
 import { collectSource, type SourceRun } from "./collect";
+import { countsOf, errorCode, errorKind } from "./source-run";
 import { listJobs } from "./pages";
 
 // The daily run of the new system (plan step 6): claim the Asia/Taipei day, run each enabled source in
@@ -33,15 +34,7 @@ export type DailyDeps = {
 export type DailyOutcome = { outcome: "not_due" | "done" | "succeeded" | "failed"; localDate: string; ran: string[]; skipped: string[] };
 
 const transient = (e: unknown) => e instanceof FetchError && e.transient;
-const errorKind = (e: unknown) => (e instanceof FetchError || e instanceof SourceError ? e.kind : "internal");
-/** The stored error: a code only, never a message, which can quote a page or a failed query's listing params. */
-const errorCode = (e: unknown) => (e instanceof FetchError && e.status !== null ? `http_${e.status}` : e instanceof Error ? e.name : "unknown");
 const taipeiHour = (d: Date) => Number(new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Taipei", hour: "2-digit", hourCycle: "h23" }).format(d));
-
-const countsOf = (r: SourceRun, attempts: number): RunCounts => ({
-  seen: r.seen, examined: r.examined, rejected: r.rejected, truncated: r.truncated, stored: r.stored,
-  requests: r.requests, attempts, ...r.intake, ...(r.reread === undefined ? {} : { reread: r.reread, rereadRejected: r.rereadRejected ?? 0 }),
-});
 
 export async function runDaily(db: PgDb, deps: DailyDeps): Promise<DailyOutcome> {
   const started = deps.now();
@@ -60,7 +53,7 @@ export async function runDaily(db: PgDb, deps: DailyDeps): Promise<DailyOutcome>
 
 async function runOpened(db: PgDb, deps: DailyDeps, localDate: string, runId: number, done: Set<string>): Promise<DailyOutcome> {
   const collect = deps.collect ?? ((d, s, now) => collectSource(d, s, now));
-  const enabled = [...(deps.sources ?? SOURCES)].filter((s) => !s.disabled).sort((a, b) => a.order - b.order);
+  const enabled = [...(deps.sources ?? SOURCES)].filter((s) => !s.disabled && !s.external).sort((a, b) => a.order - b.order);
   const ran: string[] = [], skipped: string[] = [];
   let allOk = true;
   for (const s of enabled) {
@@ -92,7 +85,7 @@ async function runOpened(db: PgDb, deps: DailyDeps, localDate: string, runId: nu
   try {
     const now = deps.now();
     // One window for both: the sources read within it, and the listings unseen for longer.
-    const healthy = await sourcesReadSince(db, new Date(now.getTime() - RETENTION_DAYS * DAY_MS), enabled.map((s) => s.name));
+    const healthy = await sourcesReadSince(db, new Date(now.getTime() - RETENTION_DAYS * DAY_MS), (deps.sources ?? SOURCES).filter((s) => !s.disabled).map((s) => s.name));
     counts.pruned = await pruneListings(db, healthy, now, RETENTION_DAYS);
     counts.mailPruned = await pruneMailMessages(db, now);
     const t0 = performance.now();

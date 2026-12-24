@@ -70,6 +70,9 @@ describe("contest detail and feedback", () => {
     const html = renderToStaticMarkup(<ContestDetail contest={detail.contest} />);
     expect(html).toContain("僅限受邀");
     expect(html).toContain(`action="/jobs/${id}/feedback"`);
+    expect(html).toContain("<dt>報名截止</dt><dd>待確認</dd>");
+    const closing = { ...detail.contest, contest: { ...detail.contest.contest, registration_closes_at: "2026-12-06T23:59:00.000Z" } };
+    expect(renderToStaticMarkup(<ContestDetail contest={closing} />)).toMatch(/<dt>報名截止<\/dt><dd>12\/7.*07:59 台灣時間<\/dd>/);
     expect(html).toContain(`href="https://soon.devpost.com/"`);
     await writeFeedback(db, id, detail.contest.token, "interested", now);
     expect((await listContests(db, now, "saved", 1)).contests.map((c) => c.contest.title)).toEqual(["Hackathon soon"]);

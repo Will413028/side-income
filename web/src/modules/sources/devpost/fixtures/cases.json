@@ -62,6 +62,7 @@
      "date": "2026-12-15"
     },
     "registration_deadline": null,
+    "registration_closes_at": null,
     "extra": {
      "themes": [
       "Machine Learning/AI",

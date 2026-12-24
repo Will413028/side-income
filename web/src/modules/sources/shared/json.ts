@@ -1,3 +1,5 @@
+import { SourceError } from "../types";
+
 // Small readers of decoded JSON values that several connectors share (merged in plan step 5b from
 // per-connector copies).
 
@@ -12,3 +14,15 @@ export const truthy = (v: unknown) =>
 
 /** Length in code points, as Python's len() counted (JavaScript's length counts UTF-16 units). */
 export const codePoints = (s: string) => [...s].length;
+
+/** Trimmed text of at most `max` code points, or null (unknown) for anything else. */
+export const textOr = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() && codePoints(v) <= max ? v.trim() : null);
+
+/** A UTF-8 JSON body; `what` (`<source>: page`) names it in the refusal. */
+export function decodeJson(body: Uint8Array, what: string): unknown {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  } catch {
+    throw new SourceError(`${what} is not JSON`);
+  }
+}

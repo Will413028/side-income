@@ -1,6 +1,6 @@
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
-import { codePoints, isObject } from "../shared/json";
+import { decodeJson, isObject, textOr } from "../shared/json";
 import { USER_AGENT } from "../shared/job-pages";
 import { setAside } from "../shared/set-aside";
 import { parseIsoTime } from "../shared/time";
@@ -23,7 +23,6 @@ export const listingUrl = (slug: string) => `${BASE}/earn/listing/${slug}`;
 const MAX_BYTES = 2_000_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-const textOr = (v: unknown, max: number) => (typeof v === "string" && v.trim() && codePoints(v) <= max ? v.trim() : null);
 /** A whole positive amount; a fractional token amount (e.g. 1.5 SOL) is not rounded but left unknown. */
 const positive = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 1 ? v : null);
 
@@ -56,14 +55,6 @@ export function normalize(item: unknown): ContestInput {
   });
 }
 
-function json(body: Uint8Array, what: string): unknown {
-  try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-  } catch {
-    throw new SourceError(`superteam: ${what} is not JSON`);
-  }
-}
-
 const isOpen = (e: unknown) => isObject(e) && e.status === "OPEN";
 
 /**
@@ -72,9 +63,9 @@ const isOpen = (e: unknown) => isObject(e) && e.status === "OPEN";
  */
 export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: ContestInput[]; truncated: boolean; rejected: number; examined: number }> {
   const headers = { "User-Agent": USER_AGENT, Accept: "application/json" };
-  const list = json((await fetcher.get({ url: LIST_URL, maxBytes: MAX_BYTES, timeoutMs: 25_000, headers })).body, "the list");
+  const list = decodeJson((await fetcher.get({ url: LIST_URL, maxBytes: MAX_BYTES, timeoutMs: 25_000, headers })).body, "superteam: the list");
   if (!Array.isArray(list)) throw new SourceError("superteam: the list is not an array");
-  const count = json((await fetcher.get({ url: COUNT_URL, maxBytes: 100_000, timeoutMs: 25_000, headers })).body, "the count");
+  const count = decodeJson((await fetcher.get({ url: COUNT_URL, maxBytes: 100_000, timeoutMs: 25_000, headers })).body, "superteam: the count");
   const total = isObject(count) ? count.All : undefined;
   if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) throw new SourceError("superteam: no count");
   // The query asks for bounties only; a `type` the code does not recognise means the API changed.

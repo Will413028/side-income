@@ -127,11 +127,11 @@ describe("devfolio normalize", () => {
       published_at: null,
       deadline: { kind: "instant", at: "2027-01-12T18:00:00.000Z" },
       registration_deadline: null,
+      registration_closes_at: "2027-01-05T18:00:00.000Z",
       extra: {
         filter: "application_open",
         starts_at: "2027-01-10T01:00:00.000Z",
         registration_starts_at: "2026-12-10T00:00:00.000Z",
-        registration_closes_at: "2027-01-05T18:00:00.000Z",
         timezone: "Asia/Taipei",
         is_hybrid: false,
         application_review: false,

@@ -1,6 +1,6 @@
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
-import { codePoints, isObject } from "../shared/json";
+import { decodeJson, isObject, textOr } from "../shared/json";
 import { USER_AGENT } from "../shared/job-pages";
 import { setAside } from "../shared/set-aside";
 import { parseIsoTime } from "../shared/time";
@@ -22,7 +22,6 @@ export const MAX_PAGES = 5;
 const MAX_BYTES = 2_000_000;
 export const competitionUrl = (name: string) => `https://hub.crunchdao.com/competitions/${name}`;
 
-const textOr = (v: unknown, max: number) => (typeof v === "string" && v.trim() && codePoints(v) <= max ? v.trim() : null);
 
 /** `end` as given; null when continuous or absent, `no_timezone` text when a time without offset (plan step 6b). */
 export function deadlineOf(end: unknown, continuous: unknown): ContestInput["deadline"] {
@@ -54,12 +53,7 @@ export function normalize(item: unknown): ContestInput {
 
 /** One API page: its competitions and the totals it states; refuses anything else. */
 export function parsePage(body: Uint8Array): { entries: unknown[]; totalElements: number; totalPages: number } {
-  let data: unknown;
-  try {
-    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-  } catch {
-    throw new SourceError("crunchdao: page is not JSON");
-  }
+  const data = decodeJson(body, "crunchdao: page");
   if (!isObject(data) || !Array.isArray(data.content)) throw new SourceError("crunchdao: invalid API envelope");
   const { totalElements, totalPages } = data;
   const count = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;

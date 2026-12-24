@@ -69,6 +69,8 @@ type BaseSettings = FetchPolicy & {
    * selected threads, where a listing can drop out of the read while still open.
    */
   completeRead: boolean;
+  /** Read on another host, which posts the pages to the app (services/replay-fetcher); the daily run does not read it. */
+  external?: true;
   /** Set when the source has a lasting block; the daily run skips it. */
   disabled: string | null;
 };
