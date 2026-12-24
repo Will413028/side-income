@@ -40,7 +40,7 @@ function originHost(origin: string | null): string | null {
 }
 
 /** The body as text, or null once it passes `limit` bytes (counted as read, whatever was declared). */
-async function readCapped(request: Request, limit: number): Promise<string | null> {
+export async function readCapped(request: Request, limit: number): Promise<string | null> {
   if (!request.body) return "";
   const reader = request.body.getReader(), chunks: Uint8Array[] = [];
   let size = 0;

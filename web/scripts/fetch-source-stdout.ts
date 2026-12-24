@@ -1,5 +1,5 @@
 // Fetches a page source from the local host using its connector (plain tier) and prints `{ source, pages }`
-// JSON to stdout for piping into `scripts/ingest-source-stdin.ts <source>` on the VM. Summary counts go to
+// JSON to stdout for posting to the app (`/sources/unstop/pages`; docs/operations.md). Summary counts go to
 // stderr only; never logs listing text.
 //   pnpm tsx scripts/fetch-source-stdout.ts <source>
 import { recordSourcePages } from "../src/services/replay-fetcher";
