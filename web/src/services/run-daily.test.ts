@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import type { PgDb } from "@/db/pg/client";
 import { listings, runs, runSources } from "@/db/pg/schema";
 import { intakeListings, listingBy } from "@/modules/listings/public";
+import { recordExternal } from "@/modules/runs/public";
 import { SourceError, type SourceSettings } from "@/modules/sources/public";
 import { FetchError } from "@/platform/fetch";
 import type { SourceRun } from "./collect";
@@ -45,6 +46,18 @@ describe("runDaily", () => {
     const again = deps([src("a", 10), src("b", 20)], {});
     expect(await runDaily(db, again.d)).toMatchObject({ outcome: "done" });
     expect(again.calls).toEqual([]);
+  });
+
+  it("does not read an external source, and prunes its unseen listings once a posted read was recorded", async () => {
+    const sources = [src("a", 10), { ...src("ext", 20), external: true } as SourceSettings];
+    await intakeListings(db, "ext", [{ external_id: "old", title: "Old" }], "page", new Date(NOW.getTime() - 40 * 86_400_000));
+    const first = deps(sources, {});
+    expect(await runDaily(db, first.d)).toMatchObject({ outcome: "succeeded", ran: ["a"], skipped: [] });
+    expect(await listingBy(db, "ext", "old")).not.toBeNull();
+    await recordExternal(db, { source: "ext", status: "ok", tier: "plain", reason: null, error: null, counts: {}, startedAt: NOW, finishedAt: NOW });
+    const next = new Date(NOW.getTime() + 86_400_000);
+    await runDaily(db, deps(sources, {}, next).d);
+    expect(await listingBy(db, "ext", "old")).toBeNull();
   });
 
   it("keeps going after a failed source, marks the day failed, and a rerun does only what is not ok yet", async () => {

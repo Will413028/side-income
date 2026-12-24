@@ -151,7 +151,7 @@ export function ContestDetail({ contest: c }: { contest: ContestView }) {
     <dl className="job-facts">
       <div><dt>獎金</dt><dd>{prize(c.contest)}</dd></div>
       <div><dt>投稿截止</dt><dd>{submissionDeadline(c.contest)}</dd></div>
-      <div><dt>報名截止</dt><dd>{c.contest.registration_deadline ?? "待確認"}</dd></div>
+      <div><dt>報名截止</dt><dd>{c.contest.registration_deadline ?? (c.contest.registration_closes_at ? taipei(c.contest.registration_closes_at) : "待確認")}</dd></div>
       <div><dt>地點</dt><dd>{place(c.contest)}</dd></div>
       <div><dt>參加方式</dt><dd>{known(c.contest.invite_only, "僅限受邀", "公開報名")}</dd></div>
       <div><dt>黑客松</dt><dd>{known(c.contest.hackathon, "是", "否")}</dd></div>
@@ -273,7 +273,7 @@ export function SourcesTable({ data }: { data: SourcesView }) {
       <thead><tr><th>來源</th><th>最近一次每日收案</th><th>時間</th><th>明細</th></tr></thead>
       <tbody>{data.sources.map((s) => <tr key={s.source}>
         <td>{s.name}</td>
-        <td>{s.disabled ? `停用：${s.disabled}` : s.latest ? `${s.latest.localDate} · ${SOURCE_LABELS[s.latest.status] ?? s.latest.status}` : "尚未執行"}</td>
+        <td>{s.disabled ? `停用：${s.disabled}` : s.latest ? `${s.latest.localDate} · ${SOURCE_LABELS[s.latest.status] ?? s.latest.status}` : "尚未執行"}{s.overdue && " · 由外部主機送入，已超過一天沒有收到"}</td>
         <td>{s.latest ? taipei(s.latest.finishedAt) : "—"}</td>
         <td>{s.latest ? [countsLine(s.latest.counts), s.latest.reason && `錯誤種類 ${s.latest.reason}`].filter(Boolean).join(" · ") || "—" : "—"}</td>
       </tr>)}</tbody>

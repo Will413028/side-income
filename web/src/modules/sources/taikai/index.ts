@@ -1,6 +1,7 @@
 import { load } from "cheerio";
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
+import { lastById } from "../shared/embedded";
 import { pageHtml, pageRequest } from "../shared/job-pages";
 import { codePoints, isObject } from "../shared/json";
 import { setAside } from "../shared/set-aside";
@@ -69,7 +70,7 @@ export function normalize(cache: Cache, ref: unknown): ContestInput {
 export async function taikaiConnector(fetcher: Fetcher, _now: Date): Promise<Collected<ContestInput>> {
   const { cache, items, total } = parseList(pageHtml("taikai", (await fetcher.get(pageRequest(LIST_URL))).body));
   const kept = setAside(items, (ref) => normalize(cache, ref));
-  const listings = [...new Map(kept.listings.map((l) => [l.external_id, l])).values()];
+  const listings = lastById(kept.listings);
   return { seen: items.length, listings, sourceKept: () => true, truncated: total > items.length && follow(cache, items.at(-1)).isClosed !== true, rejected: kept.rejected, examined: kept.examined };
 }
 

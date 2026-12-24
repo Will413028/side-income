@@ -44,6 +44,7 @@
      "date": "2026-12-15"
     },
     "registration_deadline": "2026-12-08",
+    "registration_closes_at": null,
     "extra": {
      "sponsor": "Example Lab",
      "additional_prizes": null,

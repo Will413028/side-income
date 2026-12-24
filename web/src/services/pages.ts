@@ -92,7 +92,7 @@ export type ListView = { view: View; page: number; jobs: JobView[]; hasNext: boo
 export type ContestFields = {
   title: string; organiser: string | null; url: string | null; location: string | null;
   /** The submission deadline as the source gave it (a date, an instant, or its unusable text), and whether it is usable. */
-  deadline: string | null; deadlineUsable: boolean; registration_deadline: string | null;
+  deadline: string | null; deadlineUsable: boolean; registration_deadline: string | null; registration_closes_at: string | null;
   prize_text: string | null; currency: string | null; prize_max: number | null;
   online: boolean | null; invite_only: boolean | null; hackathon: boolean | null;
 };
@@ -119,7 +119,7 @@ export function contestView({ row, feedback }: Shown, now: Date, candidate: bool
     id: row.id, token: feedbackToken(feedback.revision), source: row.source, sourceName: sourceLabel(row.source),
     contest: {
       title: row.title, organiser: row.company, url: row.url, location: row.location,
-      deadline: row.deadlineText, deadlineUsable: row.deadlineAt !== null, registration_deadline: row.registrationDeadline,
+      deadline: row.deadlineText, deadlineUsable: row.deadlineAt !== null, registration_deadline: row.registrationDeadline, registration_closes_at: row.registrationClosesAt?.toISOString() ?? null,
       prize_text: row.prizeText, currency: row.currency, prize_max: row.budgetMax,
       online: row.online, invite_only: row.inviteOnly, hackathon: row.hackathon,
     },
@@ -136,7 +136,7 @@ export type StaleRun = { lastSuccessAt: string | null } | null;
 
 /** A dead-man switch shown on the pages only (plan D22: no mail): has the daily run gone quiet? */
 export async function runStale(db: PgDb, now: Date): Promise<StaleRun> {
-  const at = await lastSourceOkAt(db);
+  const at = await lastSourceOkAt(db, SOURCES.filter((s) => s.external).map((s) => s.name));
   if (at && now.getTime() - at.getTime() <= STALE_RUN_HOURS * 3_600_000) return null;
   return { lastSuccessAt: at?.toISOString() ?? null };
 }
@@ -214,6 +214,8 @@ export const LIST_BUDGET_MS = 250;
 /** One catalog source on /sources: its latest run_sources row, or null when no run has read it yet. */
 export type SourceRow = {
   source: string; name: string; disabled: string | null;
+  /** Read on another host and posted here, and nothing arrived for STALE_RUN_HOURS (a host that is off sends no failure). */
+  overdue: boolean;
   latest: { localDate: string; status: string; reason: string | null; counts: Record<string, Plain>; finishedAt: string | null } | null;
 };
 
@@ -241,6 +243,7 @@ export async function sourcesPage(db: PgDb, now: Date): Promise<SourcesView> {
       const r = bySource.get(s.name);
       return {
         source: s.name, name: sourceLabel(s.name), disabled: s.disabled,
+        overdue: s.external === true && !(r?.finishedAt && now.getTime() - r.finishedAt.getTime() <= STALE_RUN_HOURS * 3_600_000),
         latest: r ? { localDate: r.localDate, status: r.status, reason: r.reason, counts: r.counts as Record<string, Plain>, finishedAt: r.finishedAt?.toISOString() ?? null } : null,
       };
     }),

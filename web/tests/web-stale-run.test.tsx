@@ -49,4 +49,12 @@ describe("stale run notice", () => {
     await db.execute(sql`truncate runs cascade`);
     expect(renderToStaticMarkup(<SourcesTable data={await sourcesPage(db, hours(0))} />)).toContain("還沒有成功讀取過任何來源");
   });
+
+  it("does not take an external source's read for the schedule's, and says when one stopped arriving", async () => {
+    await day("2026-11-16", "succeeded", [["unstop", "ok", hours(0)]]);
+    expect(await runStale(db, hours(1))).toEqual({ lastSuccessAt: null });
+    const row = async (h: number) => (await sourcesPage(db, hours(h))).sources.find((s) => s.source === "unstop");
+    expect([(await row(25))?.overdue, (await row(27))?.overdue]).toEqual([false, true]);
+    expect(renderToStaticMarkup(<SourcesTable data={await sourcesPage(db, hours(27))} />)).toContain("超過一天沒有收到");
+  });
 });

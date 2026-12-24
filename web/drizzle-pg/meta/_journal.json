@@ -57,6 +57,13 @@
       "when": 1795323978213,
       "tag": "0007_stealth_tier",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798097995885,
+      "tag": "0008_registration_closes_at",
+      "breakpoints": true
     }
   ]
 }

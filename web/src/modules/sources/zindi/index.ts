@@ -1,6 +1,6 @@
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
-import { codePoints, isObject } from "../shared/json";
+import { codePoints, decodeJson, isObject, textOr } from "../shared/json";
 import { USER_AGENT } from "../shared/job-pages";
 import { setAside } from "../shared/set-aside";
 import { awareInstant } from "../shared/time";
@@ -42,7 +42,6 @@ export function rewardOf(reward: unknown, type: unknown): Pick<ContestInput, "pr
   return { prize_text, budget_max: amount, currency: m[2] };
 }
 
-const textOr = (v: unknown, max: number) => (typeof v === "string" && v.trim() && codePoints(v) <= max ? v.trim() : null);
 
 /** Invite-only when either flag says so, open when both say not, unknown otherwise (plan step 6a). */
 function inviteOnly(secret: unknown, restricted: unknown): boolean | null {
@@ -63,10 +62,6 @@ export function normalize(item: unknown): ContestInput {
   const deadline: ContestInput["deadline"] = end === undefined || end === null ? null
     : at !== null ? { kind: "instant", at }
     : { kind: "invalid", text: typeof end === "string" ? end : JSON.stringify(end) };
-  // Entries close at an instant; `registration_deadline` is a date that lasts to the end of its day in
-  // Taipei (rebuild plan D7), which would overstate the close by up to a day, so the instant is kept in
-  // `extra` only.
-  const closes = awareInstant(item.entries_close_at);
   return parseContestInput({
     opportunity_type: "contest", external_id: id, title: title.trim(), company: textOr(item.organization, 500), url, canonical_url: url,
     ...rewardOf(item.reward, item.reward_type),
@@ -75,19 +70,14 @@ export function normalize(item: unknown): ContestInput {
     hackathon: item.kind === "hackathon" ? true : item.kind === "competition" ? false : null,
     listing_closed: item.open === true ? false : item.open === false ? true : null,
     deadline,
-    registration_deadline: null,
-    extra: { reward_type: textOr(item.reward_type, 100), entries_close_at: closes, beginner_friendly: typeof item.is_beginner_friendly === "boolean" ? item.is_beginner_friendly : null },
+    registration_closes_at: awareInstant(item.entries_close_at),
+    extra: { reward_type: textOr(item.reward_type, 100), beginner_friendly: typeof item.is_beginner_friendly === "boolean" ? item.is_beginner_friendly : null },
   });
 }
 
 /** One API page: its competitions and the open count the page states. */
 export function parsePage(body: Uint8Array): { entries: unknown[]; openCount: number } {
-  let data: unknown;
-  try {
-    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-  } catch {
-    throw new SourceError("zindi: page is not JSON");
-  }
+  const data = decodeJson(body, "zindi: page");
   if (!isObject(data) || !Array.isArray(data.data) || data.data.length > PER_PAGE) throw new SourceError("zindi: invalid API envelope");
   const openCount = isObject(data.meta) ? data.meta.open_count : null;
   if (typeof openCount !== "number" || !Number.isSafeInteger(openCount) || openCount < 0) throw new SourceError("zindi: no open count");

@@ -129,8 +129,8 @@ export function stringList(value: unknown): string[] | null {
 }
 
 /** The listings of one read with duplicate ids collapsed to the last one (checklist §2). */
-export function lastById(listings: readonly JobInput[]): JobInput[] {
-  const byId = new Map<string, JobInput>();
+export function lastById<L extends { external_id: string }>(listings: readonly L[]): L[] {
+  const byId = new Map<string, L>();
   for (const l of listings) byId.set(l.external_id, l);
   return [...byId.values()];
 }

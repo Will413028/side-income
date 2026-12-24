@@ -109,7 +109,7 @@ export const SOURCES: readonly SourceSettings[] = [
   { ...SUPERTEAM_SETTINGS, order: 410 },
   // Opportunity types plan step 6f: Unstop's open hackathons (public JSON; hackathons only, Will 2026-12-13;
   // CloudFront blocks VM at plain/browser_like/stealth, fed from a residential host, Will 2026-12-17).
-  { ...UNSTOP_SETTINGS, order: 420, disabled: "blocked from the VM by CloudFront 403 at plain, browser_like and stealth (2026-12-15..17); feed from a residential host via scripts/fetch-source-stdout.ts, posted to /sources/unstop/pages" },
+  { ...UNSTOP_SETTINGS, order: 420, external: true },
   // Opportunity types plan step 6d (D17, Will 2026-12-17): AIcrowd running challenges (plain HTML, Crawl-delay: 10).
   { ...AICROWD_SETTINGS, order: 430 },
   // Opportunity types plan step 6e: Devfolio open and upcoming hackathons (public JSON API).

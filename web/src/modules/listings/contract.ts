@@ -77,7 +77,9 @@ const contestInputSchema = z.object({
   listing_closed: triState,
   published_at: rfc3339Instant.nullable().default(null),
   deadline: deadlineSchema,
+  /** The day registration ends, or the instant it closes: whichever the source gives, never one made from the other. */
   registration_deadline: isoDate.nullable().default(null),
+  registration_closes_at: rfc3339Instant.nullable().default(null),
   extra: z.record(z.string(), z.unknown()).default({}),
 }).strict();
 

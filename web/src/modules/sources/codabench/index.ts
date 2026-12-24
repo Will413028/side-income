@@ -1,7 +1,7 @@
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import { FetchError, type Fetcher } from "@/platform/fetch";
 import { readDetails, USER_AGENT } from "../shared/job-pages";
-import { codePoints, isObject } from "../shared/json";
+import { codePoints, decodeJson, isObject } from "../shared/json";
 import { setAside } from "../shared/set-aside";
 import { awareInstant } from "../shared/time";
 import { SourceError, type Collected, type PageSourceSettings } from "../types";
@@ -36,11 +36,7 @@ const MAX_BYTES = 4_000_000;
 export const hasReward = (v: unknown): boolean => typeof v === "string" && v.trim() !== "" && !/^(?:\$?0|none|n\/a)$/i.test(v.trim());
 
 function json(body: Uint8Array): unknown {
-  try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-  } catch {
-    throw new SourceError("codabench: response is not JSON");
-  }
+  return decodeJson(body, "codabench: response");
 }
 
 /** One list page: its entries, and whether the site has another page. */

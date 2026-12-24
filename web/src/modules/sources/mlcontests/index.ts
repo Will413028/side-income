@@ -1,6 +1,6 @@
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
-import { codePoints, isObject } from "../shared/json";
+import { codePoints, isObject, textOr } from "../shared/json";
 import { pageHtml, pageRequest } from "../shared/job-pages";
 import { setAside } from "../shared/set-aside";
 import { SourceError, type Collected, type PageSourceSettings } from "../types";
@@ -52,7 +52,6 @@ export function prizeOf(value: unknown): Pick<ContestInput, "prize_text" | "budg
   return { prize_text, budget_max: amount, currency: "USD" };
 }
 
-const textOr = (v: unknown, max: number) => (typeof v === "string" && v.trim() && codePoints(v) <= max ? v.trim() : null);
 
 /** One competition in the contract; throws SourceError when its identity or deadline is missing (`setAside` sets that one aside). */
 export function normalize(item: unknown): ContestInput {

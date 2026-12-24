@@ -1,7 +1,7 @@
 import { parseContestInput, type ContestInput } from "@/modules/listings/public";
 import type { Fetcher } from "@/platform/fetch";
 import { htmlText } from "../shared/html";
-import { codePoints, isObject } from "../shared/json";
+import { codePoints, decodeJson, isObject, textOr } from "../shared/json";
 import { setAside } from "../shared/set-aside";
 import { SourceError, type Collected, type PageSourceSettings } from "../types";
 
@@ -81,7 +81,6 @@ function contestUrl(value: unknown): string {
   return `${u.origin}/`;
 }
 
-const textOr = (v: unknown, max: number) => (typeof v === "string" && v.trim() && codePoints(v) <= max ? v.trim() : null);
 const flag = (v: unknown) => (typeof v === "boolean" ? v : null);
 
 /** One hackathon in the contract; throws SourceError when its identity is missing (`setAside` sets that one aside). */
@@ -111,12 +110,7 @@ export function normalize(item: unknown): ContestInput {
 
 /** One API page: its hackathons and the open total the page states. */
 export function parsePage(body: Uint8Array): { entries: unknown[]; total: number } {
-  let data: unknown;
-  try {
-    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
-  } catch {
-    throw new SourceError("devpost: page is not JSON");
-  }
+  const data = decodeJson(body, "devpost: page");
   if (!isObject(data) || !Array.isArray(data.hackathons) || data.hackathons.length > MAX_PAGE_ENTRIES) throw new SourceError("devpost: invalid API envelope");
   const total = isObject(data.meta) ? data.meta.total_count : null;
   if (typeof total !== "number" || !Number.isSafeInteger(total) || total < 0) throw new SourceError("devpost: no total count");

@@ -69,6 +69,8 @@ const content = () => ({
    * submission deadline and budget_* its prize amount; these hold what a job has no column for.
    */
   registrationDeadline: date("registration_deadline"),
+  /** When registration closes, from a source that gives the instant; one that gives a day fills registration_deadline. */
+  registrationClosesAt: at("registration_closes_at"),
   /** The prize as the source words it, also when no amount could be read from it. */
   prizeText: text("prize_text"),
   online: boolean("online"),
@@ -105,12 +107,12 @@ const deadlineChecks = (prefix: string, t: { deadlineKind: unknown; deadlineText
  */
 const typeColumnChecks = (prefix: string, t: {
   opportunityType: unknown; category: unknown; categoryScore: unknown; confirmedBase: unknown;
-  registrationDeadline: unknown; prizeText: unknown; online: unknown; inviteOnly: unknown; hackathon: unknown;
+  registrationDeadline: unknown; registrationClosesAt: unknown; prizeText: unknown; online: unknown; inviteOnly: unknown; hackathon: unknown;
 }) => [
   check(`${prefix}_job_facts`, sql`case when ${t.opportunityType} = 'job'
     then ${t.category} is not null and ${t.categoryScore} is not null and ${t.confirmedBase} is not null
     else ${t.category} is null and ${t.categoryScore} is null and ${t.confirmedBase} is null end`),
-  check(`${prefix}_contest_columns`, sql`${t.opportunityType} = 'contest' or (${t.registrationDeadline} is null and ${t.prizeText} is null
+  check(`${prefix}_contest_columns`, sql`${t.opportunityType} = 'contest' or (${t.registrationDeadline} is null and ${t.registrationClosesAt} is null and ${t.prizeText} is null
     and ${t.online} is null and ${t.inviteOnly} is null and ${t.hackathon} is null)`),
 ];
 

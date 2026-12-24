@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { handleUnstopPages } from "@/app/_lib/source-pages";
 import type { PgDb } from "@/db/pg/client";
+import { runs, runSources } from "@/db/pg/schema";
 import { listingBy } from "@/modules/listings/public";
 import { MAX_PAYLOAD_BYTES } from "@/services/replay-fetcher";
 import { freshPg } from "./helpers/pg";
@@ -19,7 +20,11 @@ const payload = (items: unknown[], source = "unstop") =>
 let db: PgDb, close: () => Promise<void>;
 beforeAll(async () => ({ db, close } = await freshPg()));
 afterAll(async () => close());
-beforeEach(async () => db.execute(sql`truncate listings cascade`));
+beforeEach(async () => {
+  await db.execute(sql`truncate runs, listings cascade`);
+  await db.insert(runs).values({ localDate: "2026-12-20", status: "succeeded" });
+});
+const recorded = () => db.select().from(runSources);
 
 const post = (body: string, headers: Record<string, string> = {}, deps = { db: () => db, now: () => NOW }) =>
   handleUnstopPages(new Request("http://app.test/sources/unstop/pages", { method: "POST", body, headers: { "content-type": "application/json", ...headers } }), deps);
@@ -29,6 +34,7 @@ it("stores the posted pages and answers with counts only", async () => {
   expect([response.status, response.headers.get("cache-control")]).toEqual([200, "no-store"]);
   expect(await response.json()).toEqual({ source: "unstop", seen: 2, examined: 2, rejected: 0, truncated: false, stored: 2, requests: 1, intake: { inserted: 2, updated: 0, unchanged: 0, versioned: 0 } });
   expect(await listingBy(db, "unstop", "1")).toMatchObject({ lastSeenAt: NOW });
+  expect(await recorded()).toMatchObject([{ source: "unstop", status: "ok", reason: null, counts: { seen: 2, stored: 2, inserted: 2 }, finishedAt: NOW }]);
 });
 
 it("refuses every request a browser page sends, whatever its origin", async () => {
@@ -50,6 +56,7 @@ it("says the read failed, without the content, when the pages are not what the s
   const response = await post(JSON.stringify({ source: "unstop", pages: { [PAGE]: "<html>secret title</html>" } }));
   expect(response.status).toBe(422);
   expect(JSON.stringify([await response.text(), log.mock.calls])).not.toContain("secret title");
+  expect(await recorded()).toMatchObject([{ source: "unstop", status: "failed", reason: "bad_payload" }]);
   expect((await post(payload([hackathon(1)]), {}, { db: () => { throw new Error("DATABASE_URL must be set"); }, now: () => NOW })).status).toBe(500);
   log.mockRestore();
 });

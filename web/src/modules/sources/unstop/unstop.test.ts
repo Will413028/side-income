@@ -2,7 +2,6 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import type { PgDb } from "@/db/pg/client";
 import { listingBy } from "@/modules/listings/public";
-import { sourceSettings } from "@/modules/sources/public";
 import { FetchError, type Fetcher, type FetchRequest } from "@/platform/fetch";
 import { collectSource } from "@/services/collect";
 import { MAX_PAGES, normalize, pageUrl, PER_PAGE, prizeOf, scan, UNSTOP_SETTINGS, unstopConnector } from ".";
@@ -56,8 +55,8 @@ describe("unstop normalize", () => {
       url: "https://unstop.com/hackathons/example-hackathon-1859127", canonical_url: "https://unstop.com/hackathons/example-hackathon-1859127",
       location: null, currency: "INR", budget_min: null, budget_max: 13000, prize_text: "1st Prize: INR 10000; 2nd Prize: INR 3000",
       online: true, invite_only: null, hackathon: true, listing_closed: false, published_at: null,
-      deadline: { kind: "instant", at: "2026-12-27T18:30:00.000Z" }, registration_deadline: null,
-      extra: { region: "online", registration_fee: false, registration_closes_at: "2026-12-25T18:30:00.000Z", team_size: [1, 4], eligible: ["Undergraduate", "All"], eligibility: null },
+      deadline: { kind: "instant", at: "2026-12-27T18:30:00.000Z" }, registration_closes_at: "2026-12-25T18:30:00.000Z", registration_deadline: null,
+      extra: { region: "online", registration_fee: false, team_size: [1, 4], eligible: ["Undergraduate", "All"], eligibility: null },
     });
   });
 
@@ -81,7 +80,7 @@ describe("unstop normalize", () => {
   });
 
   it("an organiser's stated eligibility is kept as text, never read as a rule", () => {
-    expect(normalize(hackathon(1, { regnRequirements: { eligibility: "Open to residents of India" } })).extra).toMatchObject({ eligibility: "Open to residents of India", registration_closes_at: null, team_size: null });
+    expect(normalize(hackathon(1, { regnRequirements: { eligibility: "Open to residents of India" } }))).toMatchObject({ registration_closes_at: null, extra: { eligibility: "Open to residents of India", team_size: null } });
   });
 });
 
@@ -180,27 +179,22 @@ describe("unstop through intake", () => {
   afterAll(async () => close());
   beforeEach(async () => db.execute(sql`truncate listings cascade`));
   const NOW = new Date("2026-12-13T02:00:00Z");
-  const enabledUnstop = () => ({ ...sourceSettings("unstop"), disabled: null });
-
-  it("refuses scheduled collectSource while disabled in the catalog", async () => {
-    await expect(collectSource(db, "unstop", NOW, serving(api([hackathon(1)])))).rejects.toThrow(/disabled/);
-  });
 
   it("stores hackathons, an unknown prize and deadline as null, and a second read inserts no rows", async () => {
     const pages = api([hackathon(1), hackathon(2, { prizes: [], end_date: null, region: "offline" })]);
-    const first = await collectSource(db, enabledUnstop(), NOW, serving(pages));
+    const first = await collectSource(db, "unstop", NOW, serving(pages));
     expect(first.intake).toEqual({ inserted: 2, updated: 0, unchanged: 0, versioned: 0 });
     expect(await listingBy(db, "unstop", "1")).toMatchObject({ opportunityType: "contest", budgetMax: 13000, currency: "INR", deadlineKind: "instant", hackathon: true, online: true, inviteOnly: null });
     expect(await listingBy(db, "unstop", "2")).toMatchObject({ budgetMax: null, currency: null, prizeText: null, deadlineKind: null, deadlineAt: null, online: false, hardExcluded: false });
-    const second = await collectSource(db, enabledUnstop(), new Date(NOW.getTime() + 86_400_000), serving(pages));
+    const second = await collectSource(db, "unstop", new Date(NOW.getTime() + 86_400_000), serving(pages));
     expect(second.intake).toEqual({ inserted: 0, updated: 0, unchanged: 2, versioned: 0 });
   });
 
   it("marks a hackathon gone when a complete read no longer lists it, and not when the read was cut short", async () => {
-    await collectSource(db, enabledUnstop(), NOW, serving(api([hackathon(1), hackathon(2)])));
-    await collectSource(db, enabledUnstop(), NOW, serving(api([hackathon(1), hackathon(1)])));
+    await collectSource(db, "unstop", NOW, serving(api([hackathon(1), hackathon(2)])));
+    await collectSource(db, "unstop", NOW, serving(api([hackathon(1), hackathon(1)])));
     expect((await listingBy(db, "unstop", "2"))?.goneAt).toBeNull();
-    await collectSource(db, enabledUnstop(), NOW, serving(api([hackathon(1)])));
+    await collectSource(db, "unstop", NOW, serving(api([hackathon(1)])));
     expect((await listingBy(db, "unstop", "2"))?.goneAt).toEqual(NOW);
   });
 });

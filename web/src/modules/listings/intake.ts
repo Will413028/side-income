@@ -1,4 +1,4 @@
-import { and, eq, getTableColumns, inArray, isNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, inArray, isNotNull, isNull, notInArray, sql } from "drizzle-orm";
 import type { PgDb } from "@/db/pg/client";
 import { listings, listingVersions, type OpportunityType } from "@/db/pg/schema";
 import { evaluatorFor, type Listing } from "@/modules/evaluation/public";
@@ -16,7 +16,8 @@ const CONTENT_KEYS = Object.keys(getTableColumns(listingVersions)).filter((k) =>
 
 export type IntakeMode = "page" | "mail";
 export type IntakeOutcome = "inserted" | "updated" | "unchanged" | "versioned";
-export type IntakeCounts = Record<IntakeOutcome, number>;
+/** `gone`: stored listings a complete read no longer showed; `returned`: gone ones seen again. Left out when 0. */
+export type IntakeCounts = Record<IntakeOutcome, number> & { gone?: number; returned?: number };
 
 const LONE_SURROGATES = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
 
@@ -74,6 +75,7 @@ export function contentColumns(input: ListingInput) {
     listingClosed: input.listing_closed,
     compensationEvidence: job?.compensation_evidence ?? null,
     registrationDeadline: contest?.registration_deadline ?? null,
+    registrationClosesAt: contest?.registration_closes_at ? new Date(contest.registration_closes_at) : null,
     prizeText: contest?.prize_text ?? null,
     online: contest?.online ?? null,
     inviteOnly: contest?.invite_only ?? null,
@@ -129,7 +131,10 @@ export async function intakeListings(db: PgDb, source: string, given: readonly u
   // An empty read is never taken as complete: nothing is marked gone.
   if (!items.length) return counts;
   const seen = { lastSeenAt: observedAt, goneAt: null };
+  const present = (options.present ?? []).filter((id) => !externalIds.includes(id));
   await db.transaction(async (tx) => {
+    const returned = await tx.select({ id: listings.id }).from(listings).where(and(eq(listings.source, source), isNotNull(listings.goneAt), inArray(listings.externalId, [...externalIds, ...present])));
+    if (returned.length) counts.returned = returned.length;
     const existing = new Map((await tx.select().from(listings).where(and(eq(listings.source, source), inArray(listings.externalId, externalIds))).for("update")).map((r) => [r.externalId, r]));
     const sighted = { kept: [] as number[], out: [] as number[] };
     for (const { externalId, columns, sourceKept } of items) {
@@ -159,11 +164,11 @@ export async function intakeListings(db: PgDb, source: string, given: readonly u
     if (sighted.kept.length) await tx.update(listings).set({ sourceKept: true, ...seen }).where(inArray(listings.id, sighted.kept));
     if (sighted.out.length) await tx.update(listings).set({ sourceKept: false, ...seen }).where(inArray(listings.id, sighted.out));
     // A complete read that no longer shows a stored listing: it left the source.
-    const present = (options.present ?? []).filter((id) => !externalIds.includes(id));
     if (present.length) await tx.update(listings).set(seen).where(and(eq(listings.source, source), inArray(listings.externalId, present)));
     if (options.complete) {
-      await tx.update(listings).set({ goneAt: observedAt })
-        .where(and(eq(listings.source, source), isNull(listings.goneAt), notInArray(listings.externalId, [...externalIds, ...present])));
+      const gone = await tx.update(listings).set({ goneAt: observedAt })
+        .where(and(eq(listings.source, source), isNull(listings.goneAt), notInArray(listings.externalId, [...externalIds, ...present]))).returning({ id: listings.id });
+      if (gone.length) counts.gone = gone.length;
     }
   });
   return counts;

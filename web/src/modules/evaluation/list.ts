@@ -46,7 +46,7 @@ export async function readRankables(db: PgDb, type: OpportunityType): Promise<Ra
   const [rows, versions] = await Promise.all([
     db.select({ id: listings.id, firstSeenAt: listings.firstSeenAt, goneAt: listings.goneAt, feedback: listingFeedback.state, ...factColumns(listings) })
       .from(listings).leftJoin(listingFeedback, eq(listingFeedback.listingId, listings.id)).where(shownWhere(db, type)),
-    db.select({ listingId: listingVersions.listingId, ...factColumns(listingVersions) }).from(listingVersions),
+    db.select({ listingId: listingVersions.listingId, ...factColumns(listingVersions) }).from(listingVersions).where(eq(listingVersions.opportunityType, type)),
   ]);
   const byListing = new Map<number, RankFacts[]>();
   for (const { listingId, ...v } of versions) {
