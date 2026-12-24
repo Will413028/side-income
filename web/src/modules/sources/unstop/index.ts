@@ -11,8 +11,8 @@ import { SourceError, type Collected, type PageSourceSettings } from "../types";
 // competitions search adds campus quizzes and case competitions. From 2026-12-15, CloudFront blocked the
 // VM at `plain`, `browser_like` (pages 2–3), and `stealth` (cold-start and same-session, 2026-12-17), and
 // also blocks the project's custom User-Agent even on residential IPs. Consequently `unstop` is disabled
-// on VM daily runs in catalog.ts and fed from a residential host via `scripts/fetch-source-stdout.ts |
-// scripts/ingest-source-stdin.ts` at `plain` tier with `{ Accept: "application/json" }` only (no custom
+// on VM daily runs in catalog.ts and fed from a residential host via `scripts/fetch-source-stdout.ts`,
+// posted to /sources/unstop/pages, at `plain` tier with `{ Accept: "application/json" }` only (no custom
 // User-Agent). A page may hold fewer entries than asked and `total` counts a few more than any read
 // returns (205 stated, 200 read, measured), so the read ends at the list's `last_page`, not at a short
 // page or at `total`. Region and eligibility rules are kept as the organiser states them and never read

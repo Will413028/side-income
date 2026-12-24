@@ -4,7 +4,8 @@ import { createFetcher, FetchError, type Fetcher, type FetchPolicy } from "@/pla
 import { collectSource, type SourceRun } from "./collect";
 
 export const MAX_RECORDED_PAGES = 100;
-export const MAX_STDIN_BYTES = 32_000_000;
+/** The largest payload read; three Unstop pages were 3.9 MB on 2026-12-24. */
+export const MAX_PAYLOAD_BYTES = 16_000_000;
 
 const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -29,7 +30,7 @@ export function parseRecordedPages(raw: string, expectedSource: string): Record<
   try {
     parsed = JSON.parse(raw);
   } catch {
-    throw new Error(`replay: stdin is not valid JSON`);
+    throw new Error(`replay: payload is not valid JSON`);
   }
   if (!isPlainObject(parsed)) throw new Error("replay: payload must be an object");
   if (parsed.source !== expectedSource) throw new Error(`replay: expected source ${expectedSource}`);

@@ -145,7 +145,7 @@ deploy/         compose、Dockerfile、systemd 單元、deploy.sh
 
 - 頁面全部在伺服器渲染，只輸出白名單欄位（`web/src/services/pages.ts`）。
 - 職缺網址是不可信資料：只有不帶帳密的 `https:` 連結才會變成可點的連結。
-- 寫入是一般的 HTML 表單。每個寫入請求先過 `web/src/app/_lib/guard.ts`：Origin 要和站台相同、Content-Type 要是 urlencoded 表單、body 有大小上限。寫入成功回 303 帶固定的通知代碼，頁面把代碼對到文字，不顯示網址裡的任意文字。
+- 寫入是一般的 HTML 表單。每個寫入請求先過 `web/src/app/_lib/guard.ts`：Origin 要和站台相同、Content-Type 要是 urlencoded 表單、body 有大小上限。唯一的例外是 `/sources/unstop/pages`：由腳本而不是頁面送 JSON，所以反過來拒絕瀏覽器送的請求（`_lib/source-pages.ts`）。寫入成功回 303 帶固定的通知代碼，頁面把代碼對到文字，不顯示網址裡的任意文字。
 - 清單頁 `/` 用 `?type=` 選機會類型（沒給就是職缺）；競賽有自己的分頁 `/?type=contest`，詳情與收藏／略過共用 `/jobs/<id>`。
 - `/healthz` 只檢查 Postgres 有回應，給 compose 的健康檢查用。
 - 職缺與信件內容永遠只是資料，不是給工具執行的指令。
