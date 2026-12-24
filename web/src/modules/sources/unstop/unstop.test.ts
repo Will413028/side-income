@@ -190,6 +190,17 @@ describe("unstop through intake", () => {
     expect(second.intake).toEqual({ inserted: 0, updated: 0, unchanged: 2, versioned: 0 });
   });
 
+  it("marks a hackathon gone although another entry is refused, and keeps the refused one unless its id is unreadable", async () => {
+    await collectSource(db, "unstop", NOW, serving(api([hackathon(1), hackathon(2), hackathon(3), hackathon(4)])));
+    const later = new Date(NOW.getTime() + 86_400_000);
+    await collectSource(db, "unstop", later, serving(api([hackathon(3), hackathon(4), { ...hackathon(2), id: "2" }])));
+    expect((await listingBy(db, "unstop", "1"))?.goneAt).toBeNull();
+    const run = await collectSource(db, "unstop", later, serving(api([hackathon(3), hackathon(4), hackathon(2, { title: "" })])));
+    expect([run.rejected, run.intake.gone]).toEqual([1, 1]);
+    expect((await listingBy(db, "unstop", "1"))?.goneAt).toEqual(later);
+    expect(await listingBy(db, "unstop", "2")).toMatchObject({ goneAt: null, lastSeenAt: later, title: "Example Hackathon 2" });
+  });
+
   it("marks a hackathon gone when a complete read no longer lists it, and not when the read was cut short", async () => {
     await collectSource(db, "unstop", NOW, serving(api([hackathon(1), hackathon(2)])));
     await collectSource(db, "unstop", NOW, serving(api([hackathon(1), hackathon(1)])));
