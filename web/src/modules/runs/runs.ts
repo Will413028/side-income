@@ -73,10 +73,16 @@ export async function latestRuns(db: PgDb): Promise<{ run: RunRow | null; source
 }
 
 
-/** Records a read that is not the daily run's (an external source) on the latest run; nothing when no run exists yet. */
+/** Records a read that is not the daily run's (an external source) on the latest run, nothing when no run exists yet. A failure
+ * leaves that run's `ok` row in place, as the daily run does: retention and the pages go by the last success. */
 export async function recordExternal(db: PgDb, r: SourceRecord): Promise<void> {
   const [run] = await db.select({ id: runs.id }).from(runs).orderBy(desc(runs.localDate)).limit(1);
-  if (run) await recordSource(db, run.id, r);
+  if (!run) return;
+  if (r.status === "failed") {
+    const [ok] = await db.select({ source: runSources.source }).from(runSources).where(and(eq(runSources.runId, run.id), eq(runSources.source, r.source), eq(runSources.status, "ok")));
+    if (ok) return;
+  }
+  await recordSource(db, run.id, r);
 }
 
 /**

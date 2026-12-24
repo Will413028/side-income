@@ -60,3 +60,24 @@ it("says the read failed, without the content, when the pages are not what the s
   expect((await post(payload([hackathon(1)]), {}, { db: () => { throw new Error("DATABASE_URL must be set"); }, now: () => NOW })).status).toBe(500);
   log.mockRestore();
 });
+
+it("keeps the day's successful read on record when a later post fails", async () => {
+  await post(payload([hackathon(1)]));
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  expect((await post(JSON.stringify({ source: "unstop", pages: { [PAGE]: "<html></html>" } }))).status).toBe(422);
+  log.mockRestore();
+  expect(await recorded()).toMatchObject([{ status: "ok", counts: { stored: 1 } }]);
+});
+
+it("answers that the pages were stored when only the record of it cannot be written", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  await db.execute(sql`alter table run_sources rename to run_sources_away`);
+  try {
+    expect((await post(payload([hackathon(1)]))).status).toBe(200);
+  } finally {
+    await db.execute(sql`alter table run_sources_away rename to run_sources`);
+  }
+  expect(log.mock.calls).toEqual([["external read not recorded: unstop"]]);
+  log.mockRestore();
+  expect(await listingBy(db, "unstop", "1")).not.toBeNull();
+});

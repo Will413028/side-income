@@ -15,6 +15,7 @@ export async function collectSource(db: PgDb, source: string | SourceSettings, n
   const s = typeof source === "string" ? sourceSettings(source) : source;
   if (s.disabled) throw new Error(`${s.name} is disabled: ${s.disabled}`);
   if (s.kind === "mail") return collectMail(db, s, now, { fetcher, env: mailEnv });
+  if (s.external && !fetcher) throw new Error(`${s.name} is read on another host, which posts its pages (docs/operations.md)`);
   const f = fetcher ?? createFetcher(s);
   const collected = await s.connector(f, now);
   const rejected = collected.rejected ?? 0;

@@ -1,7 +1,7 @@
 import type { PgDb } from "@/db/pg/client";
 import { sourceSettings } from "@/modules/sources/public";
 import { createFetcher, FetchError, type Fetcher, type FetchPolicy } from "@/platform/fetch";
-import { recordExternal } from "@/modules/runs/public";
+import { recordExternal, type SourceRecord } from "@/modules/runs/public";
 import { collectSource, type SourceRun } from "./collect";
 import { countsOf, errorCode, errorKind } from "./source-run";
 
@@ -126,12 +126,16 @@ export async function ingestSourceFromPages(
   const s = sourceSettings(sourceName);
   if (s.kind === "mail") throw new Error(`${s.name} is a mail source and cannot be ingested from recorded pages`);
   const record = { source: s.name, tier: s.maxTier, startedAt: now, finishedAt: now };
+  // The listings are committed by then: a record that cannot be written is logged, never reported as a failed read.
+  const write = (r: Pick<SourceRecord, "status" | "reason" | "error" | "counts">) =>
+    recordExternal(db, { ...record, ...r }).catch(() => console.error(`external read not recorded: ${s.name}`));
+  let run: SourceRun;
   try {
-    const run = await collectSource(db, s, now, replayFetcher(pages, s));
-    await recordExternal(db, { ...record, status: "ok", reason: null, error: null, counts: countsOf(run, 1) });
-    return run;
+    run = await collectSource(db, s, now, replayFetcher(pages, s));
   } catch (e) {
-    await recordExternal(db, { ...record, status: "failed", reason: errorKind(e), error: errorCode(e), counts: { attempts: 1 } }).catch(() => {});
+    await write({ status: "failed", reason: errorKind(e), error: errorCode(e), counts: { attempts: 1 } });
     throw e;
   }
+  await write({ status: "ok", reason: null, error: null, counts: countsOf(run, 1) });
+  return run;
 }

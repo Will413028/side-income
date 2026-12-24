@@ -49,6 +49,12 @@ describe("collectSource", () => {
     expect((await collectSource(db, "remotive", NOW, serving([rem()]))).intake).toEqual({ inserted: 0, updated: 0, unchanged: 1, versioned: 0 });
   });
 
+  it("refuses to read an external source itself, and replays pages given to it", async () => {
+    const away: SourceSettings = { ...remotive, external: true };
+    await expect(collectSource(db, away, NOW)).rejects.toThrow(/another host/);
+    expect((await collectSource(db, away, NOW, serving([rem()]))).stored).toBe(1);
+  });
+
   it("refuses a disabled source", async () => {
     const off: SourceSettings = { ...remotive, disabled: "blocked" };
     await expect(collectSource(db, off, NOW, serving([rem()]))).rejects.toThrow(/disabled/);
