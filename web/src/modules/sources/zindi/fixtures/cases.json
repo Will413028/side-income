@@ -299,7 +299,7 @@
     "field": "registration_closes_at",
     "value": "2026-12-06T23:59:00.000Z"
    },
-   "why": "entries close: the instant is kept in extra, not as a date"
+   "why": "entries close: the instant is kept as given, not as a date"
   },
   {
    "payload": {

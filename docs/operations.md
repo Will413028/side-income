@@ -35,7 +35,7 @@ SQL 在 `web/drizzle-pg/`，由 `migrate-pg`（`web/scripts/migrate-pg.ts`）套
 
 ### 從外部主機送入 Unstop 的頁面（`/sources/unstop/pages`）
 
-Unstop 擋住 VM 機房 IP，所以目錄設為 `disabled`（VM 每日執行不讀它），改由允許讀取的主機抓完後經 HTTPS 送進網站。在 `web/` 執行：
+Unstop 擋住 VM 機房 IP，所以目錄標為 `external`（VM 每日執行不讀它），改由允許讀取的主機抓完後經 HTTPS 送進網站。在 `web/` 執行：
 
 ```bash
 set -o pipefail
@@ -43,7 +43,7 @@ pnpm exec tsx scripts/fetch-source-stdout.ts unstop \
   | curl --silent --show-error --fail-with-body --max-time 120 -H 'content-type: application/json' --data-binary @- https://<tailnet 主機>:10443/sources/unstop/pages
 ```
 
-- 抓取計數寫到 stderr；網站以同一個 connector 重播頁面，回傳寫入計數，不連外部網路，也不寫 `run_sources`。
+- 抓取計數寫到 stderr；網站以同一個 connector 重播頁面，回傳寫入計數，不連外部網路；結果記在最近一次每日執行的 `run_sources`，超過 26 小時沒有收到時 `/sources` 會標示。
 - 不經 SSH：無人值守的主機過不了 Tailscale SSH 的重新驗證。也不要為它放寬 SSH 規則：在同一台 VM 上，只給固定指令的帳號仍可用 SFTP 與連接埠轉送。
 - 網址只收 Unstop、只收 JSON、上限 16 MB，帶 `Origin` 或 `Sec-Fetch-Site` 的請求（瀏覽器送的）一律 403。能連到網站的裝置都能送。
 - 失敗回應：400 內容不符、422 頁面讀不出來（`error` 是種類）、500 內部錯誤；都不寫入任何資料。
