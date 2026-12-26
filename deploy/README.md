@@ -50,7 +50,7 @@ tailscale serve --bg --https=<port> http://127.0.0.1:3347
 tailscale serve status
 ```
 
-Choose an HTTPS port no other service on the VM's Serve config uses (check `tailscale serve status` first). Serve keeps the setting across restarts. Serve carries the Unstop import and `/healthz`; the pages are another project's, over the `api` network.
+Choose an HTTPS port no other service on the VM's Serve config uses (check `tailscale serve status` first). Serve keeps the setting across restarts. Serve is there for the Unstop import, but it forwards every route: any device on the tailnet can also read and write `/api/*`, without a credential. The pages are another project's, over the `api` network.
 
 ## Checks
 

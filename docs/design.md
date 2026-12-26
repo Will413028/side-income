@@ -26,7 +26,8 @@ flowchart LR
   D --> U[JSON API：清單 / 詳情 / 來源 / 設定]
   U -->|收藏 / 略過 / 儲存設定 / 信件重讀與略過| D
   W[另一個專案的網站，同一台 VM] --> U
-  TS[Tailscale Serve HTTPS：Unstop 匯入] --> D
+  TS[Tailscale Serve HTTPS：Unstop 匯入，/api 也連得到] --> U
+  U -->|Unstop 匯入| D
 ```
 
 | 決定 | 選擇 | 理由與代價 |
