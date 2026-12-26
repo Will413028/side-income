@@ -34,7 +34,7 @@ flowchart LR
 | 存取控管（D0） | 只經 Tailscale Serve 可達（tailnet 內），沒有公網入口，不另做登入 | 只有本人的裝置連得到；代價是手機也要裝 Tailscale |
 | 每日工作 | systemd timer 啟動 `scripts/daily.ts`；台灣時間 09:00 一次、11:00 補跑一次 | 一般的程序，交易、重試與續跑都在程式裡 |
 | 資料庫 | Postgres，一般交易；結構是 `web/src/db/pg/schema.ts` 加 `web/drizzle-pg/` | `pnpm db:check` 在 CI 擋兩者不一致 |
-| 部署 | `deploy/deploy.sh <sha>`：建映像、先套 migration、健康檢查失敗自動回前一版 | migration 一律先加後刪，前一版映像還能跑在新結構上 |
+| 部署 | `main` 的 CI 通過後發佈映像，VM 定時拉取並部署（`deploy/auto-deploy.sh` 呼叫 `deploy/deploy.sh`）：先套 migration、健康檢查失敗自動回前一版 | migration 一律先加後刪，前一版映像還能跑在新結構上 |
 
 ### 程式結構
 
@@ -48,7 +48,7 @@ web/src/
 web/scripts/    daily.ts（每日執行）、run-source.ts（手動跑一個來源）、migrate-pg.ts
 browser/        第 3 層的渲染服務（獨立映像，Crawlee 加 Chromium）
 stealth/        第 4 層的渲染服務（獨立映像，Python，Scrapling 的 StealthyFetcher）
-deploy/         compose、Dockerfile、systemd 單元、deploy.sh
+deploy/         compose、Dockerfile、systemd 單元、deploy.sh、auto-deploy.sh
 ```
 
 依賴方向由 `web/.dependency-cruiser.cjs` 強制（`pnpm boundaries`）：模組之間只能引用對方的 `public.ts`；`modules` 不引用 `app`、`services`；`services` 不引用 `app`；`db` 與 `platform` 不引用任何上層；沒有循環引用。

@@ -1,0 +1,146 @@
+// Tests deploy/auto-deploy.sh's decisions on a real git repository, with stub docker, systemctl, deploy.sh and
+// notifier (no containers).
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+
+const script = fileURLToPath(new URL("./auto-deploy.sh", import.meta.url));
+const dirs = [];
+after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+// A GIT_DIR in the parent's environment would point these calls at the real checkout.
+const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("GIT_")));
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), "auto-deploy-test-"));
+  dirs.push(dir);
+  const at = (name) => join(dir, name), origin = at("origin"), repo = at("repo");
+  const git = (cwd, ...args) => {
+    const r = spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd, env: cleanEnv, encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.trim();
+  };
+  const commit = () => { git(origin, "commit", "-q", "--allow-empty", "-m", "c"); return git(origin, "rev-parse", "HEAD"); };
+  mkdirSync(origin);
+  git(origin, "init", "-q", "-b", "main");
+  mkdirSync(join(origin, "deploy", "systemd"), { recursive: true });
+  writeFileSync(join(origin, "deploy", "systemd", "x.timer"), "unit\n");
+  git(origin, "add", ".");
+  const old = commit();
+  git(dir, "clone", "-q", origin, repo);
+  mkdirSync(at("units"));
+  writeFileSync(at("units/x.timer"), "unit\n");
+  const tag = (sha) => `side-income-web:${sha.slice(0, 7)}`;
+  const setImage = (sha) => writeFileSync(at("env"), `APP_IMAGE=${tag(sha)}\n`);
+  setImage(old);
+  const stub = (name, body) => writeFileSync(at(name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+  stub("docker", `echo "$*" >> "${at("docker.log")}"
+case "$1 $2" in
+  "manifest inspect") [[ -z "$FAKE_NO_IMAGE" ]] ;;
+  "image ls") printf '%s\\n' $FAKE_IMAGES ;;
+esac`);
+  stub("systemctl", 'echo "${FAKE_DAILY:-inactive}"');
+  stub("notify", `echo "$1" >> "${at("notes.log")}"`);
+  stub("deploy", `echo "$1" >> "${at("deploys.log")}"
+[[ -n "$FAKE_STATUS" ]] && exit "$FAKE_STATUS"
+echo "APP_IMAGE=side-income-web:\${1:0:7}" > "${at("env")}"`);
+  const lines = (name) => (existsSync(at(name)) ? readFileSync(at(name), "utf8").trim().split("\n") : []);
+  const run = (env = {}, ...args) => {
+    const r = spawnSync("bash", [script, ...args], { encoding: "utf8", timeout: 20_000, env: {
+      ...cleanEnv, REPO: repo, ENV_FILE: at("env"), STATE_DIR: at("state"), UNIT_DIR: at("units"), DOCKER: at("docker"), SYSTEMCTL: at("systemctl"),
+      DEPLOY: at("deploy"), NOTIFY_COMMAND: at("notify"), CLOCK: "1400", NOW: "100000", ...env } });
+    return { status: r.status, stderr: r.stderr, deploys: lines("deploys.log"), notes: lines("notes.log"), docker: lines("docker.log") };
+  };
+  return { dir, origin, old, git, commit, setImage, tag, run };
+}
+
+test("deploys a new main commit once its image exists, and once only", () => {
+  const t = setup(), sha = t.commit();
+  assert.deepEqual(t.run({ FAKE_NO_IMAGE: "1" }).deploys, []);
+  const r = t.run();
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual([r.deploys, r.notes], [[sha], []]);
+  assert.deepEqual(t.run().deploys, [sha]);
+});
+
+test("does nothing when main is what runs", () => {
+  const t = setup();
+  assert.deepEqual([t.run().deploys, t.run().notes], [[], []]);
+});
+
+test("a rollback by hand stays until main moves", () => {
+  const t = setup(), sha = t.commit();
+  t.run();
+  t.setImage(t.old);
+  assert.deepEqual(t.run().deploys, [sha]);
+  const next = t.commit();
+  assert.deepEqual(t.run().deploys, [sha, next]);
+});
+
+test("tells about a failed deploy and does not try it again", () => {
+  const t = setup(), sha = t.commit();
+  assert.equal(t.run({ FAKE_STATUS: "1" }).status, 1);
+  const r = t.run();
+  assert.deepEqual(r.deploys, [sha]);
+  assert.equal(r.notes.length, 1);
+  assert.match(r.notes[0], /失敗/);
+});
+
+test("tries again when deploy.sh could not start (75)", () => {
+  const t = setup(), sha = t.commit();
+  assert.equal(t.run({ FAKE_STATUS: "75" }).status, 0);
+  const r = t.run();
+  assert.deepEqual([r.deploys, r.notes], [[sha, sha], []]);
+});
+
+test("refuses a main that does not contain what runs, and says so once", () => {
+  const t = setup(), ahead = t.commit();
+  t.run();
+  t.git(t.origin, "reset", "-q", "--hard", t.old);
+  t.commit(); // same parent as `ahead`, so not a descendant
+  t.git(t.origin, "commit", "-q", "--allow-empty", "-m", "other");
+  t.run();
+  const r = t.run();
+  assert.deepEqual(r.deploys, [ahead]);
+  assert.equal(r.notes.length, 1);
+});
+
+test("waits near the scheduled runs and while the daily run is active", () => {
+  const t = setup(), sha = t.commit();
+  for (const CLOCK of ["0845", "0915", "0929", "1045", "1104"]) assert.deepEqual(t.run({ CLOCK }).deploys, [], CLOCK);
+  for (const FAKE_DAILY of ["activating", "active", "deactivating"]) assert.deepEqual(t.run({ FAKE_DAILY }).deploys, [], FAKE_DAILY);
+  assert.deepEqual(t.run({ CLOCK: "0008", FAKE_DAILY: "failed" }).deploys, [sha]);
+});
+
+test("tells once when CI publishes nothing for an hour", () => {
+  const t = setup();
+  t.commit();
+  for (const NOW of ["100000", "103000"]) assert.deepEqual(t.run({ FAKE_NO_IMAGE: "1", NOW }).notes, []);
+  for (const NOW of ["103700", "104000"]) assert.equal(t.run({ FAKE_NO_IMAGE: "1", NOW }).notes.length, 1);
+});
+
+test("removes this project's older images, keeping the running ones and the rollback target", () => {
+  const t = setup(), sha = t.commit(), now = t.tag(sha), prev = t.tag(t.old);
+  const r = t.run({ FAKE_IMAGES: [now, `${now}-browser`, prev, `${prev}-stealth`, "side-income-web:abc1234", "side-income-web:abc1234-browser"].join(" ") });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.docker.filter((l) => l.startsWith("rmi")), ["rmi side-income-web:abc1234", "rmi side-income-web:abc1234-browser"]);
+});
+
+test("tells when an installed unit file differs from the deployed one", () => {
+  const t = setup();
+  t.commit();
+  writeFileSync(join(t.dir, "units", "x.timer"), "older\n");
+  assert.match(t.run().notes.join(), /x\.timer/);
+});
+
+test("check-stale tells when no check has succeeded for two hours, and only then", () => {
+  const t = setup();
+  t.run();
+  assert.deepEqual(t.run({ NOW: "107000" }, "check-stale").notes, []);
+  const r = t.run({ NOW: "107300" }, "check-stale");
+  assert.equal(r.status, 0);
+  assert.equal(r.notes.length, 1);
+});

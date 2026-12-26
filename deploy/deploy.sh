@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
 # Deploys one commit of this repository to the VM (plan step 9). Run as root:
 #   /opt/side-income/deploy/deploy.sh <sha | origin branch name>
-# 1. checkout the commit (detached), build side-income-web:<short sha> and the render tiers'
-#    side-income-web:<short sha>-browser and -stealth (compose names them from APP_IMAGE, so all move together)
+# 1. checkout the commit (detached), pull the three images CI published for it (.github/workflows/ci.yml: only
+#    main commits whose gate passed) and tag them side-income-web:<short sha>, -browser and -stealth (compose
+#    names them from APP_IMAGE, so all move together). Images already here, such as the previous deploy's, are
+#    not pulled, so a rollback needs no registry
 # 2. run migrate-pg with the NEW image; on failure stop here: APP_IMAGE and the running web are untouched
 #    (drizzle applies all pending migrations in one transaction, so a failed one leaves the schema as it was)
 # 3. point APP_IMAGE at the new tag, recreate web, wait for its healthcheck
 # 4. recreate fails or unhealthy: put APP_IMAGE and the checkout back to the previous ones, recreate web, exit 1
 # web and daily share APP_IMAGE, so a rollback moves both. The script runs as it is in the CURRENT
 # checkout: a change to deploy.sh itself takes effect from the deploy after the one that ships it.
-# Every run needs Will's authorization first.
+# deploy/auto-deploy.sh runs it for each new main commit; a run by hand needs Will's authorization first.
+# Exit 75: nothing was tried (another deploy runs, or GitHub or the registry did not answer); try again later.
 set -euo pipefail
 
 DOCKER=${DOCKER:-docker}
@@ -19,6 +22,7 @@ REPO=${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 LOCK=${LOCK:-$ENV_FILE.lock}
 HEALTH_TIMEOUT=${HEALTH_TIMEOUT:-180} # seconds; web's healthcheck: start_period 20s, then 3 failures 30s apart
 POLL=${POLL:-5}
+REGISTRY=${REGISTRY:-ghcr.io/will413028/side-income-web}
 
 target=${1:?usage: deploy.sh <sha | origin branch name>}
 log() { printf 'deploy: %s\n' "$*" >&2; }
@@ -48,13 +52,13 @@ wait_healthy() {
 
 cd "$REPO"
 exec 9>"$LOCK"
-flock -n 9 || { log "another deploy holds $LOCK"; exit 1; }
+flock -n 9 || { log "another deploy holds $LOCK"; exit 75; }
 
 prev_image=$(sed -n 's/^APP_IMAGE=//p' "$ENV_FILE" | tail -n 1)
 prev_commit=$("$GIT" rev-parse HEAD)
 [[ $prev_image =~ ^[A-Za-z0-9._/:-]+$ ]] || { log "APP_IMAGE in $ENV_FILE is missing or not a plain image reference"; exit 1; }
 
-"$GIT" fetch --quiet origin
+"$GIT" fetch --quiet origin || { log "git fetch failed"; exit 75; }
 # A branch name means the fetched origin branch, never a stale local one.
 if ref=$("$GIT" rev-parse --verify --quiet "refs/remotes/origin/$target^{commit}"); then :; else
   ref=$("$GIT" rev-parse --verify "$target^{commit}") || { log "unknown commit $target"; exit 1; }
@@ -62,16 +66,18 @@ fi
 compose up -d db # with the current compose.yaml, before the checkout moves
 "$GIT" checkout --quiet --detach "$ref"
 commit=$("$GIT" rev-parse --short HEAD)
+sha=$("$GIT" rev-parse HEAD)
 image="side-income-web:$commit"
 log "previous $prev_image ($prev_commit), new $image"
 restore_checkout() { "$GIT" checkout --quiet --detach "$prev_commit"; }
 
-# The stealth tier exists from opportunity types step 6c-2 on; a target commit before it (a rollback to an
-# older sha) has no stealth/ to build.
-build_stealth() { [[ ! -f deploy/stealth.Dockerfile ]] || "$DOCKER" build -f deploy/stealth.Dockerfile -t "$image-stealth" stealth; }
-if ! "$DOCKER" build -f deploy/web.Dockerfile -t "$image" web || ! "$DOCKER" build -f deploy/browser.Dockerfile -t "$image-browser" browser || ! build_stealth; then
-  log "build failed; nothing changed"; restore_checkout; exit 1
-fi
+for suffix in "" -browser -stealth; do
+  "$DOCKER" image inspect "$image$suffix" >/dev/null 2>&1 && continue
+  if ! "$DOCKER" pull --quiet "$REGISTRY:$sha$suffix" >&2 || ! "$DOCKER" tag "$REGISTRY:$sha$suffix" "$image$suffix"; then
+    log "no image $REGISTRY:$sha$suffix; nothing changed"; restore_checkout; exit 75
+  fi
+  "$DOCKER" rmi "$REGISTRY:$sha$suffix" >/dev/null || true # only the registry's name for it; the tag above keeps the image
+done
 # </dev/null protects stdin: compose run attaches stdin (with or without -T), and when this script is itself read
 # from stdin (bash -s, ssh … < deploy.sh, a pasted block) it would swallow every line after this one and the shell would exit 0 with web never switched
 # (2026-11-15, plan step 4b; deploy/test-deploy.mjs covers it). -T only removes the TTY, which compose run allocates

@@ -1,13 +1,14 @@
 // Tests deploy/deploy.sh's decisions with stub docker, git and flock on PATH (no containers; plan step 9).
 // The stub docker reads the env file's APP_IMAGE at call time: `inspect` says unhealthy when it matches the
 // glob FAKE_BAD (and `starting` forever with FAKE_STUCK), `up -d web` fails when it matches FAKE_UP_FAIL;
-// FAKE_MIGRATE_FAIL fails the migration; FAKE_BUILD_FAIL fails a build whose arguments contain it.
+// FAKE_MIGRATE_FAIL fails the migration; FAKE_PULL_FAIL fails a pull whose reference ends with it; FAKE_LOCAL is a
+// glob of images already on the host.
 // The stub `compose run` reads stdin to the end, as the real one does whatever its flags (-T only removes the TTY;
 // deploy.sh calls no `compose exec`), as the real one does, so such a call left without </dev/null swallows the
 // rest of a script read from stdin; the failure and rollback scenarios run that way too.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, chmodSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,12 +18,9 @@ const script = fileURLToPath(new URL("./deploy.sh", import.meta.url));
 const dirs = [];
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-function setup({ stealth = true } = {}) {
+function setup() {
   const dir = mkdtempSync(join(tmpdir(), "deploy-test-"));
   dirs.push(dir);
-  // The target commit's files, as far as deploy.sh looks at them (the stub git checkout moves none).
-  mkdirSync(join(dir, "deploy"));
-  if (stealth) writeFileSync(join(dir, "deploy", "stealth.Dockerfile"), "");
   const envFile = join(dir, "compose.env");
   const calls = join(dir, "calls.log");
   const head = join(dir, "head");
@@ -33,7 +31,9 @@ function setup({ stealth = true } = {}) {
     docker: `#!/bin/bash
 img=$(sed -n 's/^APP_IMAGE=//p' "${envFile}")
 echo "docker env=$img APP_IMAGE=\${APP_IMAGE:-} $*" >> "${calls}"
-if [[ "$1" == build ]]; then [[ -n "\${FAKE_BUILD_FAIL:-}" && "$*" == *"\$FAKE_BUILD_FAIL"* ]] && exit 1; exit 0; fi
+if [[ "$1 $2" == "image inspect" ]]; then [[ "$3" == \${FAKE_LOCAL:-none} ]]; exit; fi
+if [[ "$1" == pull ]]; then [[ -n "\${FAKE_PULL_FAIL:-}" && "\${@: -1}" == *"\$FAKE_PULL_FAIL" ]] && exit 1; exit 0; fi
+if [[ "$1" == tag || "$1" == rmi ]]; then exit 0; fi
 if [[ "$1" == inspect ]]; then
   if [[ -n "\${FAKE_STUCK:-}" ]]; then echo starting
   elif [[ "$img" == \${FAKE_BAD:-none} ]]; then echo unhealthy; else echo healthy; fi; exit 0
@@ -70,8 +70,8 @@ exit 0
   return { dir, envFile, calls, head };
 }
 
-function run(extraEnv = {}, target = "new5678full", { scriptOnStdin = false, stealth = true } = {}) {
-  const ctx = setup({ stealth });
+function run(extraEnv = {}, target = "new5678full", { scriptOnStdin = false } = {}) {
+  const ctx = setup();
   const args = scriptOnStdin ? ["-s", target] : [script, target];
   const r = spawnSync("bash", args, {
     input: scriptOnStdin ? readFileSync(script, "utf8") : undefined,
@@ -110,22 +110,21 @@ test("the migration cannot swallow the rest of a script read from stdin (2026-11
   assert.equal(upWeb(r.calls).length, 1);
 });
 
-test("builds the browser tier as the app image's tag plus -browser (plan step 8d)", () => {
+test("pulls the commit's three published images and tags them as compose names them", () => {
   const r = run();
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.calls, / build -f deploy\/browser\.Dockerfile -t side-income-web:new5678-browser browser$/m);
+  for (const suffix of ["", "-browser", "-stealth"]) {
+    const published = `ghcr.io/will413028/side-income-web:new5678full${suffix}`;
+    assert.ok(r.calls.includes(` pull --quiet ${published}\n`), suffix);
+    assert.ok(r.calls.includes(` tag ${published} side-income-web:new5678${suffix}\n`), suffix);
+  }
+  assert.doesNotMatch(r.calls, / build /);
 });
 
-test("builds the stealth tier as the app image's tag plus -stealth (opportunity types plan step 6c-2)", () => {
-  const r = run();
+test("images already on the host are not pulled, so a rollback needs no registry", () => {
+  const r = run({ FAKE_LOCAL: "side-income-web:new5678*", FAKE_PULL_FAIL: "full" });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.calls, / build -f deploy\/stealth\.Dockerfile -t side-income-web:new5678-stealth stealth$/m);
-});
-
-test("a target commit without the stealth tier deploys without building it (rollback to an older sha)", () => {
-  const r = run({}, undefined, { stealth: false });
-  assert.equal(r.status, 0, r.stderr);
-  assert.doesNotMatch(r.calls, /stealth/);
+  assert.doesNotMatch(r.calls, / pull /);
   assert.match(r.env, /^APP_IMAGE=side-income-web:new5678$/m);
 });
 
@@ -135,10 +134,11 @@ test("a branch name deploys the fetched origin branch", () => {
   assert.equal(r.head, "new5678full");
 });
 
-for (const scriptOnStdin of [false, true]) test(`failed build or migration leaves APP_IMAGE, the checkout and web untouched${scriptOnStdin ? " (script on stdin)" : ""}`, () => {
-  for (const env of [{ FAKE_BUILD_FAIL: "web.Dockerfile" }, { FAKE_BUILD_FAIL: "browser.Dockerfile" }, { FAKE_BUILD_FAIL: "stealth.Dockerfile" }, { FAKE_MIGRATE_FAIL: "1" }]) {
+for (const scriptOnStdin of [false, true]) test(`failed pull or migration leaves APP_IMAGE, the checkout and web untouched${scriptOnStdin ? " (script on stdin)" : ""}`, () => {
+  // 75 tells auto-deploy.sh to try the commit again; a failed migration must not be.
+  for (const [env, status] of [[{ FAKE_PULL_FAIL: "full" }, 75], [{ FAKE_PULL_FAIL: "-browser" }, 75], [{ FAKE_PULL_FAIL: "-stealth" }, 75], [{ FAKE_MIGRATE_FAIL: "1" }, 1]]) {
     const r = run(env, undefined, { scriptOnStdin });
-    assert.equal(r.status, 1);
+    assert.equal(r.status, status);
     assert.match(r.env, OLD);
     assert.deepEqual(upWeb(r.calls), []);
     assert.equal(r.head, "old1234full");
