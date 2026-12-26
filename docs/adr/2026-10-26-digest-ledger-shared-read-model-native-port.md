@@ -131,6 +131,24 @@ R1's "store group membership; make grouping order-independent" is replaced. The 
 
 Source: the owner's decision on 2026-10-26, after two independent critiques of the option brief.
 
+## Amendment (2026-11-03): the daily digest recomputes its candidates
+
+Expected Outcome's "no full-table recompute remains" is narrowed to page requests. Will accepted it on 2026-11-03 (plan step 10e2).
+
+**Context.** The sentence came from Neon's transfer budget (D13): reading every row on every list request would have passed 1 GB a month. Since D19 the data is on D1, which has no transfer charge. Its budget is 5 million rows read a day.
+
+**Decision.** Page requests (`listPage`, at most 200 listings) read the projection's ranking and their own rows only. The daily digest (`digestCandidates`) ranks every listing in SQL, reads the whole table once, and recomputes its candidates in TS, about 97% of the rows. Each one is checked against the projection's score, so the TS rules stay the only authority. That is about 2,450 rows once a day, inside the daily read budget (inferred, not measured on D1's billing). A ledger pre-filter in SQL, assembling only the not-yet-announced candidates, was not built: it would add a second read path whose suppressed candidates are never checked.
+
+**Revocation trigger.** Two conditions reopen this. One is the digest's step taking over 60 s in production (`workflow inspect`). The other is D1 rows read for the digest passing 10% of the daily free budget. Either one leads to the ledger pre-filter.
+
+## Amendment (2026-11-03, later the same day): no digest
+
+The ledger and everything else of the digest in this record are withdrawn. Will decided it on 2026-11-03 (plan D22): "不需要摘要，也不要寄送 email，我先只要有網頁前端可以看就好".
+
+**Decision.** The TS app builds no digest and sends no mail. Plan step 10f removes the snapshot build, the novelty ledger (`digest_novelty`, dropped by migration `0004`), delivery, and the same-start replay. The one shared projection (R1) stays. It now serves only the web pages, and the previous amendment's digest recompute no longer applies. The Python production system stopped sending the same day (`live_send: false`). Its digests stay `pending`, and its historical `digest_outbox` rows are carried over unchanged. Native port (R3) and the hash guardrails (N2) are unchanged, except that novelty keys are no longer a TS hash point.
+
+**Revocation trigger.** Will asks for a digest or notifications again. Restore from git history (plan steps 10b–10c, PR #5's `76cd816`), and decide the sending channel anew.
+
 ## Related
 
 - Amends `docs/adr/2026-10-23-nextjs-vercel-full-stack-rewrite.md`: D0's shadow output parity and D4's permanent byte compatibility (now N2).

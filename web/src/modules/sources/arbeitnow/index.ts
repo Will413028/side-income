@@ -1,0 +1,206 @@
+import { parseJobInput, type JobInput } from "@/modules/listings/public";
+import type { Fetcher } from "@/platform/fetch";
+import { setAside } from "../shared/set-aside";
+import { SourceError, type Collected, type PageSourceSettings } from "../types";
+import { codePoints, isObject } from "../shared/json";
+import { pyRstrip, pyStrip, visibleLines } from "../shared/text";
+
+// Arbeitnow: the official free job-board API, read page by page (old collection/arbeitnow.py,
+// web/src/modules/collection/sources/arbeitnow.ts at ce1254d). A listing without its identity
+// (slug, title, description, the board's own job URL) or without the fields the source's own rule
+// reads (job types, publication time) is set aside and counted in `rejected`, as the old connector
+// did (Will 2026-11-15; more than half set aside fails the source). A page whose envelope or
+// pagination evidence does not hold refuses the whole run; a scan cut short by the page cap is
+// written and marked truncated. Any other field the connector cannot read is unknown (plan D8). The
+// source's own rule keeps remote contract listings published in the last 90 days.
+
+export const ENDPOINT = "https://www.arbeitnow.com/api/job-board-api";
+// A resource bound per page. A few listings embed inline images in their description (VM 2026-11-19:
+// page 1 was 9.57 MB, three ~2.4 MB data:image descriptions, the rest 2.1 MB); those listings are set
+// aside by the 200 000-character description limit, but the page holding them must still be read.
+const MAX_BYTES = 32_000_000;
+/** A resource bound, not the provider's page size. */
+export const MAX_PAGE_ENTRIES = 10_000;
+/** The old scan's default page cap (old arbeitnow.ts:146): the requests of one run. */
+export const MAX_PAGES = 20;
+const FRESH_MS = 90 * 86_400_000;
+/** 9999-12-31T23:59:59Z, the last second Python's datetime held. */
+const LAST_SECOND = 253_402_300_799;
+
+export const PROMOTIONAL_FOOTERS = [
+  '<p>Find more <a href="https://www.arbeitnow.com/english-speaking-jobs">English Speaking Jobs in Germany</a> on Arbeitnow</a>',
+  '<p>Find <a href="https://www.arbeitnow.com">Jobs in Germany</a> on Arbeitnow</a>',
+];
+// The board's job hosts. www.arbeitnow.nl is new (2026-11-15 VM run: 50 of 300 listings; the old
+// connector set them aside every day and the source ran partial).
+const HOSTS = new Set(["www.arbeitnow.com", "www.arbeitnow.co.uk", "www.arbeitnow.fr", "www.arbeitnow.ch", "www.arbeitnow.nl"]);
+const NEXT_HOSTS = new Set(["www.arbeitnow.com", "www.arbeitnow.nl"]);
+
+/**
+ * Visible text with its lines (old text.ts `text`: block tags as line breaks, empty lines dropped, spaces
+ * collapsed within a line); refuses empty input or text over 200 000 characters as the old one did.
+ */
+export function visibleText(value: unknown, what: string): string {
+  if (typeof value !== "string" || !pyStrip(value) || codePoints(value) > 200_000) throw new SourceError(`arbeitnow: invalid ${what}`);
+  const result = visibleLines(value);
+  if (!result) throw new SourceError(`arbeitnow: empty ${what}`);
+  return result;
+}
+
+/** The description without the board's promotional footer, which was observed varying on identical jobs (old arbeitnow.ts:28). */
+export function descriptionText(value: unknown): string {
+  if (typeof value === "string") {
+    value = pyRstrip(value);
+    const footer = PROMOTIONAL_FOOTERS.find((f) => (value as string).endsWith(f));
+    if (footer) value = (value as string).slice(0, -footer.length);
+  }
+  return visibleText(value, "description");
+}
+
+/**
+ * A URL split as Python's urlsplit reads it (leading controls and spaces trimmed, tabs and newlines
+ * removed, scheme in any case), keeping the source's spelling of host and path; null when not https.
+ */
+function splitHttps(raw: unknown): { host: string; path: string; query: string | null; fragment: string | null } | null {
+  if (typeof raw !== "string") return null;
+  const s = raw.replace(/^[\x00-\x20]+/, "").replace(/[\t\n\r]/g, "");
+  const m = /^https:\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/is.exec(s);
+  if (!m || !m[0].slice(0, 8).toLowerCase().startsWith("https://")) return null;
+  return { host: m[1], path: m[2], query: m[3] ?? null, fragment: m[4] ?? null };
+}
+
+/** The board's own job URL without query and fragment, or null when it is not the job page of `slug`. */
+export function canonicalJobUrl(raw: unknown, slug: string): string | null {
+  const p = splitHttps(raw);
+  if (!p || !HOSTS.has(p.host) || !p.path.startsWith("/jobs/companies/") || p.path.replace(/\/+$/, "").split("/").at(-1) !== slug) return null;
+  const link = `https://${p.host}${p.path}`;
+  return URL.canParse(link) ? link : null;
+}
+
+/** The source's job types: stripped, lower case, `-` as a space; null when the field is not a list of text. */
+function employmentTypes(raw: unknown): string[] | null {
+  if (!Array.isArray(raw) || raw.some((t) => typeof t !== "string")) return null;
+  return [...new Set((raw as string[]).map((t) => pyStrip(t).toLowerCase().replaceAll("-", " ")))].sort();
+}
+
+function kindOf(types: string[]): JobInput["kind"] {
+  if (types.some((t) => t.includes("fulltime") || t.includes("full time"))) return "full_time";
+  return ["part time", "parttime", "freelance", "contract"].some((t) => types.includes(t)) ? "contract" : null;
+}
+
+/** One API entry in the contract; throws SourceError when its identity or a field the source's rule reads is missing (`setAside` sets that one listing aside). */
+export function normalize(entry: unknown): JobInput {
+  if (!isObject(entry)) throw new SourceError("arbeitnow: a listing is not an object");
+  const slug = entry.slug;
+  if (typeof slug !== "string" || !/^[A-Za-z0-9_-]{1,200}$/.test(slug)) throw new SourceError("arbeitnow: invalid slug");
+  const link = canonicalJobUrl(entry.url, slug);
+  if (link === null) throw new SourceError("arbeitnow: invalid canonical URL");
+  // A Unix time in seconds; the freshness rule reads it, so a listing with an unreadable one is set aside.
+  const stamp = entry.created_at;
+  if (typeof stamp !== "number" || !Number.isSafeInteger(stamp) || stamp <= 0 || stamp > LAST_SECOND) throw new SourceError("arbeitnow: invalid publication time");
+  const types = employmentTypes(entry.job_types);
+  if (types === null) throw new SourceError("arbeitnow: invalid job types");
+  const title = visibleText(entry.title, "title"), description = descriptionText(entry.description);
+  if (codePoints(title) > 500 || codePoints(description) > 100_000) throw new SourceError("arbeitnow: listing too long");
+  const location = typeof entry.location === "string" ? entry.location : null;
+  return parseJobInput({
+    external_id: slug, title, description, url: link, canonical_url: link,
+    location: location || null, kind: kindOf(types), complete: false,
+    published_at: new Date(stamp * 1000).toISOString(),
+    extra: { employment_types: types, remote_evidence: entry.remote === true },
+  });
+}
+
+export type Page = { listings: JobInput[]; rejected: number; examined: number; count: number; next: string | null; meta: Record<string, unknown> };
+
+/** One API page (`page` counts from 1): its listings and the pinned URL of the next page, or null. */
+export function parsePage(body: Uint8Array, page: number): Page {
+  let data: unknown;
+  try {
+    if (!body.length) throw new Error("empty");
+    data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body));
+  } catch {
+    throw new SourceError("arbeitnow: page is not JSON");
+  }
+  if (!isObject(data) || !Array.isArray(data.data) || data.data.length > MAX_PAGE_ENTRIES) throw new SourceError("arbeitnow: invalid API envelope");
+  const meta = data.meta, entries = data.data as unknown[];
+  if (!isObject(meta) || meta.current_page !== page) throw new SourceError("arbeitnow: unexpected pagination");
+  // Old arbeitnow.ts:108-115: a listing that fails to normalize is set aside and counted.
+  const { listings, rejected, examined } = setAside(entries, (e) => normalize(e));
+  const links = data.links;
+  if (!isObject(links) || !("next" in links)) throw new SourceError("arbeitnow: missing pagination evidence");
+  let next: string | null = null;
+  if (links.next !== null) {
+    if (typeof links.next !== "string" || !entries.length) throw new SourceError("arbeitnow: invalid next page");
+    const p = splitHttps(links.next);
+    if (!p || !NEXT_HOSTS.has(p.host) || p.path !== "/api/job-board-api" || p.fragment || p.query !== `page=${page + 1}`) {
+      throw new SourceError("arbeitnow: unsupported next page URL");
+    }
+    // The API may answer with a regional alias; requests stay pinned to the endpoint.
+    next = `${ENDPOINT}?page=${page + 1}`;
+  }
+  return { listings, rejected, examined, count: entries.length, next, meta };
+}
+
+const int = (v: unknown): v is number => typeof v === "number" && Number.isSafeInteger(v);
+
+/**
+ * Whether one page is sane on its own: per_page is a positive integer up to MAX_PAGE_ENTRIES and the
+ * page holds at most that many listings. Nothing is compared across pages: the real API's meta is
+ * per page and wrong as a range (VM, 2026-11-15: page 2 says from 101, to 300 with 300 listings none
+ * of which page 1 had; page 6 says per_page 224, from 501, to 224 and links a page 7), so equal
+ * per_page, from/to and "a page with a next link is full" (old arbeitnow.ts:161-167) are not checked.
+ * Accepted trade-off: a page that repeats earlier listings unchanged, or skips some, is not detected;
+ * a repeated listing is kept as last read, and the page cap marks truncation.
+ */
+export function pageShapeOk(perPage: unknown, count: number): boolean {
+  return int(perPage) && perPage > 0 && perPage <= MAX_PAGE_ENTRIES && count <= perPage;
+}
+
+/**
+ * Every page of the API up to the page cap: the listings seen (a job listed twice kept once, as
+ * last read); `truncated` when a next page remained (old: partial, what
+ * was read still written).
+ */
+export async function scan(fetcher: Fetcher): Promise<{ seen: number; listings: JobInput[]; truncated: boolean; rejected: number; examined: number }> {
+  const byId = new Map<string, JobInput>();
+  let url: string | null = ENDPOINT, page = 1, seen = 0, rejected = 0, examined = 0;
+  while (url && page <= MAX_PAGES) {
+    const r = await fetcher.get({
+      url, maxBytes: MAX_BYTES, timeoutMs: 25_000,
+      headers: { "User-Agent": "side-income/0.1 personal-job-discovery", Accept: "application/json" },
+    });
+    const p = parsePage(r.body, page);
+    if (!pageShapeOk(p.meta.per_page, p.count)) throw new SourceError(`arbeitnow: invalid page meta on page ${page}`);
+    seen += p.count;
+    rejected += p.rejected;
+    examined += p.examined;
+    // A listing met again on a later page is kept as last read, also with other content: the board
+    // updates hourly and a 20-page read takes over a minute (VM 2026-11-15: 7 repeats in 20 pages,
+    // 3 with another description). Will 2026-11-15 (plan step 5 progress; within one read, as D6 is across runs).
+    for (const l of p.listings) byId.set(l.external_id, l);
+    url = p.next;
+    page++;
+  }
+  return { seen, listings: [...byId.values()], truncated: url !== null, rejected, examined };
+}
+
+/**
+ * The source's own rule (old arbeitnow.ts:196-201): remote contract listings published in the last 90 days, none in the future.
+ * The old `score > 0` is the shared screen's: evaluate excludes category score 0 ("不在目前接案專長範圍").
+ */
+export function keep(l: JobInput, now: Date): boolean {
+  const at = Date.parse(l.published_at!);
+  return l.extra.remote_evidence === true && l.kind === "contract" && now.getTime() - FRESH_MS <= at && at <= now.getTime();
+}
+
+export async function arbeitnowConnector(fetcher: Fetcher, now: Date): Promise<Collected<JobInput>> {
+  const { seen, listings, truncated, rejected, examined } = await scan(fetcher);
+  return { seen, listings, sourceKept: (l) => keep(l, now), truncated, rejected, examined };
+}
+
+/** Catalog entry without its order (the orchestrator wires it): up to 20 pages, 3 s apart (old arbeitnow.ts:146,155). */
+export const ARBEITNOW_SETTINGS: Omit<PageSourceSettings, "order"> = {
+  opportunityType: "job",
+  label: "Arbeitnow", name: "arbeitnow", connector: arbeitnowConnector, maxTier: "plain", minIntervalMs: 3_000, maxRequestsPerRun: MAX_PAGES, completeRead: true, disabled: null,
+};

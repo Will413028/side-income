@@ -1,6 +1,6 @@
 # 搬離 VM：改寫成 Next.js 全端並部署到 Vercel
 
-**Goal：** 正式環境不再依賴 `oci-a1`。收案、篩選與分組、每日摘要寄送、收藏／略過、投案、客戶與草稿工作台，全部由同一個 Next.js（TypeScript）app 提供，部署在 Vercel，資料放代管的 Postgres。Python backend、Huey、Compose、舊 `frontend/` 與 `contracts/` 都已刪除。驗收見步驟 14。
+**Goal：** 正式環境不再依賴 `oci-a1`。收案、篩選與排名、網頁上看職缺與收藏／略過，由同一個 Next.js（TypeScript）app 提供，部署在 Vercel，資料放 Cloudflare D1（D19）。不建每日摘要、不寄信（D22，Will 2026-11-03）；投案、客戶與草稿工作台延後（見範圍）。Python backend、Huey、Compose、舊 `frontend/` 與 `contracts/` 都已刪除。驗收見步驟 14。
 
 **上層：** 主清單見本機個人脈絡檔（`AGENTS.local.md`）。本計畫暫代主計畫，所以保留下面的「全域約束與完成定義」。
 
@@ -20,7 +20,7 @@
   - 離線 demo 不讀憑證、不連外、不寄信。
   - 不新增自動提案或自動應徵。
   - email 內文與 token 不寫 log。
-- **切換前 Python／VM 是唯一對外寄信、寫正式資料的系統。** TS 版在 shadow 期（影子期）只寫 shadow DB。Vercel production env 裡沒有任何寄送憑證，這是結構性防護，不是只靠程式碼守住；驗收方式是 `vercel env ls production` 的 key 名稱清單。唯一例外（D14，Will 2026-10-25）：讀 Resend Receiving 的 `RESEND_API_KEY`。Resend 沒有唯讀 key，這把 `full_access` key 技術上能寄信與管理帳號；對它的防護是程式加測試：`ReceivingClient` 只送 GET，且每個請求先過 `assertReceivingUrl`（只允許 `https://api.resend.com/emails/receiving` 底下），`web/src` 裡只有 `receiving.ts` 寫到 Resend 的網址。驗收改成精確的 key 名稱白名單：允許 `DATABASE_URL`、`CRON_SECRET`、`DIGEST_RECIPIENT`、`PORTFOLIO_CATEGORY_PROJECTS`、`RESEND_API_KEY`、`RESEND_INBOX`，其他名稱（含任何 SMTP 相關的 key）出現就不通過。
+- **切換前 Python／VM 是唯一寫正式資料的系統；沒有任何系統寄摘要信（D22：Python 自 2026-11-03 起 `live_send: false`，TS 不建摘要）。** TS 版在 shadow 期（影子期）只寫 shadow DB。Vercel production env 裡沒有任何寄送憑證，這是結構性防護，不是只靠程式碼守住；驗收方式是 `vercel env ls production` 的 key 名稱清單。唯一例外（D14，Will 2026-10-25）：讀 Resend Receiving 的 `RESEND_API_KEY`。Resend 沒有唯讀 key，這把 `full_access` key 技術上能寄信與管理帳號；對它的防護是程式加測試：`ReceivingClient` 只送 GET，且每個請求先過 `assertReceivingUrl`（只允許 `https://api.resend.com/emails/receiving` 底下），`web/src` 裡只有 `receiving.ts` 寫到 Resend 的網址。驗收改成精確的 key 名稱白名單：允許 `CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`D1_API_TOKEN`（4e4 起取代 `DATABASE_URL`）、`CRON_SECRET`、`DIGEST_RECIPIENT`（D22 後只當 `daily_runs` 的鍵，不寄信）、`PORTFOLIO_CATEGORY_PROJECTS`、`RESEND_API_KEY`、`RESEND_INBOX`、`WEB_WRITES`（D23，切換時才設），其他名稱（含任何 SMTP 相關的 key）出現就不通過；切換（步驟 13）也不加寄送憑證。
 - **Workflow step 的輸入輸出只放 ID、計數與狀態。** 信件正文、職缺內文與憑證只在 step 內讀寫 DB，因為 Vercel Workflows 會記錄每個 step 的輸入、輸出與錯誤（[Workflows](https://vercel.com/docs/workflows)）。
 - 憑證只放 Vercel 的 Sensitive Environment Variables 或本機 `secrets/`。Will 存好後回 `done`，agent 只看 key 名稱，不讀值。
 - 每次部署到 Vercel 正式專案、每次改 VM 上的設定，都要 Will 先授權。preview 部署不算。
@@ -32,7 +32,7 @@
 
 ## 前提（開工時核對過，2026-10-23）
 
-- **會被取代的既有部署是否在線：在線。** `oci-a1` 每天 09:00 Asia/Taipei 收案並寄出摘要。本 session 唯讀查正式 DB 量到：2026-10-23 的 `daily_runs` 是 `failed`（來源部分失敗），`delivery_status: sent`。
+- **會被取代的既有部署是否在線：在線。** `oci-a1` 每天 09:00 Asia/Taipei 收案；2026-11-03 起不再寄摘要（D22：`worker.json` 的 `live_send` 改成 `false`、拿掉 `smtp_config`，備份 `worker.pre-nosend-20261103.json`，worker 15:5x 重啟；摘要照建、停在 `pending`；回滾是複製備份回去並 `restart worker`）。證據（2026-11-03 量到，只看鍵名與布林值，不印值）：容器內 `DailySettings` 驗證通過、`live_send in container: False`；`docker compose ps` 顯示 worker `Up 31 seconds (healthy)`，api、web 未動。待查：11-04 當天 `digest_outbox` 那列停在 `pending`（和 4e4 驗收一起查，見進度表第 4e 列）。本 session 唯讀查正式 DB 量到：2026-10-23 的 `daily_runs` 是 `failed`（來源部分失敗），`delivery_status: sent`。
   - 會改到正式資料、部署或設定的步驟（4c、6–10 的 shadow 部署、12、13）都附回滾、相容性窗口與資料搬移。
   - 只在本機、分支或 preview 上的步驟，回滾就是 revert。
 - Will 選了 C：Next.js 全端改寫並部署到 Vercel，不採保留 Python 換主機或容器平台。（來源：對話，2026-10-23；已確認）
@@ -44,7 +44,7 @@
   - Instant Rollback 會恢復舊 deployment 的 cron 定義。
   - Hobby 限個人或非商業用途。
 - Vercel Authentication（All Deployments）各方案都有，可以把正式網址也限定成 Vercel 帳號登入才能看。（來源：[Deployment Protection](https://vercel.com/docs/deployment-protection)，2026-10-23 兩位 subagent 各自查文件；未在帳號上驗證 → spike 1a）
-- **正式寄送通道是 Gmail SMTP（已確認，量到）。** 2026-10-23 唯讀查正式 DB：最近 3 天 `digest_outbox.delivery_receipt` 的前綴都是 `smtp-accepted`，這個字串只有 `notifications/gmail_smtp.py:21` 會寫入；接線在 `bootstrap/jobs.py:17-24`。
+- **（D22 前的事實，保留為紀錄）正式寄送通道是 Gmail SMTP（已確認，量到）。** 2026-10-23 唯讀查正式 DB：最近 3 天 `digest_outbox.delivery_receipt` 的前綴都是 `smtp-accepted`，這個字串只有 `notifications/gmail_smtp.py:21` 會寫入；接線在 `bootstrap/jobs.py:17-24`。
 - 今天的收案約 5 分鐘：27 個來源的 `source_health.checked_at` 從 01:01:02 到 01:05:56 UTC（量到，只有今天一個樣本，不含寄信時間）。
 - 所有 connector 只用 Python 標準函式庫。（來源：`inventory-sources.md` §0；讀程式得出）
 - 雜湊點有 131 行命中（`rg -n "sha256|json.dumps" backend/src | wc -l`，subagent 量到）。各處的 `ensure_ascii` 與 separators 不一致，例如：
@@ -54,7 +54,7 @@
   另外 Python 的 `sort_keys` 依 code point 排序，JS 預設依 UTF-16 排序。（讀程式得出 → spike 1c）
 - `legacy/records.py` 與 legacy 欄位 `review_status` 仍在正式的收案、回饋與候選判斷路徑上。（來源：`inventory-surface.md` §7；讀程式得出）
 - 正式資料量：2,226 筆 opportunities、2,303 筆 source_receipts（2026-10-23 唯讀查正式 DB，量到；`docs/implementation-plan.md:20` 的 708／726 是 9/28 的舊數字）；DB 檔 22.9 MB（量到）。
-- 環境（2026-10-23 建立）：Vercel 專案 `freelance-agent`（iad1，Deployment Protection All）；Neon 專案 `freelance-agent`（`fancy-water-44947465`，aws-us-east-1，branch `main`、`dev`；preview 用 `dev`）。spike 專案 `freelance-agent-spike` 已於 2026-10-26 1d 完成後刪除（Will 授權；`vercel project ls` 只剩 `freelance-agent`）。
+- 環境（2026-10-23 建立）：Vercel 專案 `freelance-agent`（iad1，Deployment Protection All）；Neon 專案 `freelance-agent`（`fancy-water-44947465`，aws-us-east-1，branch `main`、`dev`；preview 用 `dev`）。spike 專案 `freelance-agent-spike` 已於 2026-10-26 1d 完成後刪除（Will 授權；`vercel project ls` 只剩 `freelance-agent`）。2026-11-03（4e4）起 shadow 在 Cloudflare D1 `freelance-agent-shadow`（ENAM），CI 用 `freelance-agent-ci-test`；Neon 的 shadow branch 在 4e4b 結束後刪，Neon 專案的退役見步驟 14。
 - 工具鏈預設（可推翻）：
   - Next.js 16 App Router、TypeScript、pnpm，沿用 `frontend/` 的版本鎖定。
   - ORM 用 Drizzle，搭版本化的 migration；不用 SQLite 那種「整份 `IF NOT EXISTS` 重跑」。
@@ -73,20 +73,23 @@
 
 | 不變量 | 依賴它的機制 |
 |---|---|
-| 同一天、同一收件者最多一份摘要 intent；snapshot 寫入後不可變 | `digest_outbox`（`001_sqlite.sql:28`、trigger `digest_immutable` :41）、`daily_runs` 主鍵 `(local_date, recipient)`、`notifications/daily.py`、`notifications/scheduler.py`；TS：`daily` 工作流程、Postgres 唯一約束與 trigger |
-| attempted／unknown 的寄送不自動重試，只能人工核對 | `digest_outbox` 狀態機（`inventory-surface.md` §5c）、`notifications/gmail_smtp.py`、`notifications/scheduler.py:20-39` 的 `dispatch`、`bootstrap/recovery.py`；TS：寄送 step 的重試次數固定為 0 |
-| 已有任何 daily run 就不重新呼叫來源或重寄；過期日期不執行 | `scheduler.daily_tick`（`docs/design.md:60`）；TS：cron handler 入口的 `daily_runs` claim。這條同時擋住 Vercel cron 重複觸發 |
-| 同一時間只有一個 writer 寫正式資料、對外寄信 | Huey 單一 consumer 與 `queue.lock`（`bootstrap/queue.py:24`）、SQLite `BEGIN IMMEDIATE`；TS（4e2b 起，D20-B）：`daily_runs` row claim 加 `writer_lease` 租約與 fencing token（`web/src/db/unit.ts`；租約表的寫入 batch 必須以守衛開頭，D1 client 拒送沒有守衛的，`web/src/db/d1/guard.ts`）；切換程序（步驟 13） |
-| 草稿版本、submission 與其事件不可修改、不可刪除 | `draft_revision_immutable`／`draft_revision_retained`／`submission_immutable`／`submission_event_immutable`／`submission_event_retained`（`001_sqlite.sql:192-224`）；TS：Postgres 等價 trigger |
-| 參與雜湊或 snapshot 的欄位逐位元保存 | `opportunities.item`、`digest_outbox.snapshot`、`proposal_draft_revisions`、`submission_intents` 的 snapshot；TS：這些欄位用 `text` 不用 `jsonb`；序列化集中在 `web/src/platform/py/json.ts` |
+| （Python 側；TS 自 10f 起不建摘要，D22）同一天、同一收件者最多一份摘要 intent；snapshot 寫入後不可變；歷史 `digest_outbox` 列照搬保留 | `digest_outbox`（`001_sqlite.sql:28`、trigger `digest_immutable` :41）、`daily_runs` 主鍵 `(local_date, recipient)`、`notifications/daily.py`、`notifications/scheduler.py`；TS（10f 起）：不寫 `digest_outbox`，保留它的唯一約束與 `digest_immutable` trigger 守歷史列 |
+| （Python 側；D22 後沒有寄送）attempted／unknown 的寄送不自動重試，只能人工核對 | `digest_outbox` 狀態機（`inventory-surface.md` §5c）、`notifications/gmail_smtp.py`、`notifications/scheduler.py:20-39` 的 `dispatch`、`bootstrap/recovery.py`；TS：10f 起沒有寄送程式 |
+| TS 不寄任何信（D22） | `web/package.json` 沒有 `nodemailer`（10f 刪除）；`rg -n "smtp|nodemailer|sendmail" web/src` 沒有命中；env 白名單（全域約束）；`receiving.ts` 只送 GET（D14） |
+| 已有任何 daily run 就不重新呼叫來源；過期日期不執行 | `scheduler.daily_tick`（`docs/design.md:60`）；TS：cron handler 入口的 `daily_runs` claim。這條同時擋住 Vercel cron 重複觸發 |
+| 同一時間只有一個 writer 寫正式資料 | Huey 單一 consumer 與 `queue.lock`（`bootstrap/queue.py:24`）、SQLite `BEGIN IMMEDIATE`；TS（4e2b 起，D20-B）：`daily_runs` row claim 加 `writer_lease` 租約與 fencing token（`web/src/db/unit.ts`；租約表的寫入 batch 必須以守衛開頭，D1 client 拒送沒有守衛的，`web/src/db/d1/guard.ts`）；切換程序（步驟 13） |
+| 草稿版本、submission 與其事件不可修改、不可刪除 | `draft_revision_immutable`／`draft_revision_retained`／`submission_immutable`／`submission_event_immutable`／`submission_event_retained`（`001_sqlite.sql:192-224`）；TS：同樣的 SQLite trigger（`RAISE(ABORT, …)`），`check-storage-triggers` 每次執行檢查它們還在 |
+| 參與雜湊或 snapshot 的欄位逐位元保存 | `opportunities.item`、`digest_outbox.snapshot`、`proposal_draft_revisions`、`submission_intents` 的 snapshot；TS：這些欄位存 `text`，不經 JSON 函式改寫；序列化集中在 `web/src/platform/py/json.ts` |
 | （D17，2026-10-26 起只限 v1 雜湊邊界：canonical JSON、opportunity id、fingerprint、receipt id、novelty key、核准雜湊，以及產生它們輸入的解析，到 D6 窗口結束；其他程式改原生，不再以 Python 輸出為規格）規格是正式映像的 CPython 3.13.15，不只是 Python 原始碼：`html.parser`、`fromisoformat`、`urlsplit` 在 3.13.13 與 3.13.15 之間行為不同（2026-10-24 量到） | `deploy/backend.Dockerfile` 釘 `python:3.13.15-slim`（2026-10-24 Will 決定；執行中的 `d994cd2` 映像本來就是 3.13.15，下次重建才生效）；TS：`web/src/platform/py/*.ts` 註明的版本、`gen_golden.py` 開頭的版本檢查、本機 `backend/.venv`（3.13.15）。要升 Python 時，Dockerfile、`gen_golden.py` 的版本檢查、本機 venv 一起改，並用新版重跑 `gen_golden.py` 與差異 |
 | `(source, external_id)` 唯一；receipt ID 防重複匯入 | `opportunities`、`source_receipts`、各 connector 的 receipt 規則（`inventory-sources.md` §1）；TS：connector 共用的 `ingest` 與指紋函式庫 |
 | 未知欄位保留為未知 | `discovery/rules.py`、各 connector 的 envelope；TS：envelope 型別（unknown 是明確的值，不用 `null` 推定） |
-| 回饋與設定變更沿用呼叫端的交易，stale revision 被拒絕 | `preferences`、`discovery/settings.py`、`tracking_events` revision；TS：route handler／server action 的交易邊界 |
+| 回饋與設定變更沿用呼叫端的交易，stale revision 被拒絕 | `preferences`、`discovery/settings.py`、`tracking_events` revision；TS：`feedback`、`replaceSettings` 的寫入單元（`web/src/services/discovery.ts`），由步驟 11 的 route handler 呼叫 |
 | 歷史核准失效保護（`AGENTS.md`） | `legacy/review_service.py`、`backend/tests/legacy/test_review.py`（11 個）；TS 去向見 D8 |
 | Workflow run data 不含正文與憑證 | TS：所有 `"use step"` 函式的參數與回傳型別只能是 ID、計數、狀態；用型別測試加 lint 守住 |
-| UI 與 API 只有本人看得到；請求有來源檢查與 body 上限 | 現況：loopback、SSH tunnel、`LocalBoundary` 的 Origin 檢查與 body 上限（`bootstrap/http.py`）；TS：Vercel Authentication 加上 route 層的 Origin 檢查與 body 上限 |
-| 離線 demo 不讀憑證、不連外、不寄信 | `bootstrap/http.py` `mode='demo'`、MemoryDatabase；TS：步驟 11 的 demo 模式（PGlite 加 network guard） |
+| UI 與 API 只有本人看得到；請求有來源檢查與 body 上限 | 現況：loopback、SSH tunnel、`LocalBoundary` 的 Origin 檢查與 body 上限（`bootstrap/http.py`）；TS：Vercel Authentication 加上 `web/src/app/_lib/guard.ts` 的 `guardedForm`（寫入開關、Origin、Content-Type、body 上限） |
+| D6 窗口內，TS 寫進 `TABLES` 的列，切換前的 Python image 讀得懂，也能接著寫（回滾後由它接手） | `mail_sync_state.state`（Python `collection/store.py` 讀 `cursor`／`after`／`head`）、`daily_runs` 的 `(local_date, recipient)` 與 `result.source_details`、`discovery_settings.settings`、`opportunities.item` 的 envelope、`opportunity_tracking.state`、`tracking_events`；TS：寫入這些欄位的模組（`collection/ingest.ts`、`notifications/daily-runs.ts`、`services/daily.ts`、`discovery/settings.ts`、`preferences/store.ts`）；驗證：步驟 12 演練在寫回的副本上用切換前的 image 讀與寫 |
+| D6 窗口內 `TABLES` 的結構（欄位名稱與型別）和 `001_sqlite.sql` 相同；migration 只能新增衍生表或 D1 專屬表 | `web/src/ops/write-back.ts` 的欄位比對（不同就拒絕）、`web/src/ops/import.ts` 的 `loadCopy` |
+| 離線 demo 不讀憑證、不連外、不寄信 | `bootstrap/http.py` `mode='demo'`、MemoryDatabase；TS：demo 延後（範圍的延後），做的時候用 `node:sqlite` 記憶體庫加 network guard |
 
 ## 規模（搬遷）
 
@@ -103,23 +106,25 @@
 
 - **做：**
   - 新 Next.js 全端 app，取代 FastAPI、Huey、`frontend/` 與 `contracts/`。
-  - Postgres schema 與版本化 migration。
+  - D1（SQLite 方言）schema 與版本化 migration（只經 `scripts/migrate.ts` 套用）。
   - 27 個正式啟用的來源。
   - 每日排程與每個來源各跑一次（fan-out）。
-  - 摘要建置與寄送。
-  - 收藏／略過、設定、投案、客戶、模板與草稿工作台。
-  - 離線 demo。
+  - 網頁前端第一版（D22）：職缺清單分頁、單筆詳情、收藏／略過／想接的回饋、篩選設定。
   - 每日副本管道與 shadow 比對器。
-  - SQLite ↔ Postgres 雙向收斂腳本。
+  - 正式 SQLite → D1 的一次性匯入（`import-copy`），與切換回滾用的 D1 → SQLite 反向腳本。
   - CI 與模組邊界檢查、切換，以及刪除 Python、Compose、舊前端。
 - **不做：**
+  - 每日摘要建置與寄送（D22，Will 2026-11-03：「不需要摘要，也不要寄送 email，我先只要有網頁前端可以看就好」）。已寫好的 TS 摘要、已通知帳本、寄送與 replay 在 10f 刪除；歷史 `digest_outbox` 列照搬保留（`AGENTS.md`：歷史 outbox 資料保留）。
   - Submission 對外送出（Email／Freelancer）的程式改寫，因為通道未配置（`docs/compose.md:64`）。資料表與歷史會搬（D7）。
   - Legacy AI 擬稿、Antigravity、舊 PG adapter，因為只有 legacy 測試在用（`inventory-surface.md` §7）。資料搬，程式不改寫。
   - Indeed、Guru，因為正式未啟用。
   - 修 2026-10-16 起的來源失敗，那是既有缺陷，另開工作。
 - **延後：**
+  - 前端的投案紀錄、客戶、模板與草稿工作台，以及離線 demo（觸發條件：Will 要求；D22 只要求看清單與回饋）。資料表與歷史照搬。Will 2026-11-03 接受切換後這些功能暫時沒有入口（D23）。
+  - `DIGEST_RECIPIENT` 只當 `daily_runs` 主鍵的一部分（10f 起）：回滾窗口內 Python 的 `claim_daily_run` 用 `(local_date, recipient)` 判斷當天跑過沒，反向腳本寫回的列必須同一個鍵。觸發條件：D6 窗口結束；處置：鍵改成只有 `local_date`（或固定值）、拿掉這個 env 名稱，`notifications` 模組併進排程。
+  - 重新加回摘要或通知（觸發條件：Will 要求；從 git 歷史的 10b–10c 與 PR #5 的 `76cd816` 恢復，寄送通道重新決定，D9 已被 D22 取代）。
   - Submission 送出改寫（觸發條件：Will 決定要配置 Email 或 Freelancer 通道）。
-  - VM 上本專案資源的退役與 SQLite 檔刪除（觸發條件：D6 窗口結束，且期間每天的自然排程都寄出）。
+  - VM 上本專案資源的退役與 SQLite 檔刪除（觸發條件：D6 窗口結束，且期間每天的自然排程都完成收案）。
   - Indeed、Guru 接入（觸發條件：`platform-connectivity.md` 把它們改成可啟用）。
   - 被 Vercel 出口 IP 擋下的來源（觸發條件：spike 1e 量到被擋；處置見步驟 8 的停止條件）。
 
@@ -272,17 +277,18 @@
     - 4e3 實作狀態（2026-10-26，`fd88c11`、`7a4942c`）：converge 換成 `web/src/ops/import.ts` 的 `importCopy`（`scripts/import-copy.ts --sqlite <副本> --confirm-drop <database id>`）：表集合檢查 → `migrateD1` → 在 `withLease`（`web/src/db/unit.ts`：跨多個請求的租約，`send` 自己依 75 句、4 MB 打包，每個請求守衛並續期，結束或失敗都釋放；不處理結果不明，任何失敗就整個失敗、重跑）之內：反向載入順序 `DROP TABLE IF EXISTS` 產品表與衍生表 → 依 SQLite 自己的目錄（用同一份 migration 建出的空替身的 `sqlite_master`）重建表、index、trigger → 全載（值的型別要和欄位宣告相符；整數以文字送、`cast(… as text)` 讀回；不再限 int32 與 NUL，1f (e) 量到 D1 往返相同）→ 重建帳本 → 逐表筆數與 sha256 報告、`d1RowsWritten`。D1 專屬表與 migration journal 不動。中斷時重跑（測試：第 3 個請求斷線後重跑通過）。migration 只經 `migrateD1`（一個請求；已有 `writer_lease` 時走租約，否則 ALTER／DROP 租約表的 migration 會被 client 拒送，也可能和每日執行交錯），`db:migrate`（drizzle-kit）刪除，`drizzle.config.ts` 不再有 driver 與憑證；部署前跑 `scripts/migrate.ts`。DDL 守衛（4e2b 交接 (1)）：租約表上的 `DROP TABLE`、`ALTER TABLE` 要守衛，`CREATE` 不要（migration 要在 `writer_lease` 存在前建表）。replay（`web/src/verify/replay.ts`）改在每次新的 in-memory 替身上跑：migration → 載入副本（扣當天 digest）→ 重建帳本 → `createDigest`，不碰 D1 也不碰副本。`check-novelty` 改成唯讀查 D1 的 `checkLedger`（`services/digest.ts`），沒有當天以後的 digest 就失敗。VM：morning job 只拍副本；after job 跑 replay、check-novelty、`check-storage-triggers`（4e2b 交接 (4)）；shadow env 換成 `CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`D1_API_TOKEN`；一次性載入的指令寫在 `deploy/compose.shadow.yaml`。即時比對器（`ops/compare.ts`、`scripts/compare.ts`）與它的測試刪除（main 上的 Neon 版照跑，它的窗口在 Neon 結束）；`IDENTITY_COLUMNS`、`TableSpec` 的 `volatile`／`match` 刪除；`checkNoveltyIn`／`backfillNoveltyIn`／`rebuildNoveltyIn` 去掉 `In`。`AGENTS.md`（分支上）：`web/` 測試不需要資料庫。
     - 4e3 設計審查（fresh subagent，`pi -p` 唯讀）7 項：改 4（正在運作的 D1 沒有套 migration 的入口 → `scripts/migrate.ts` 並寫進部署順序；DDL 守衛會擋 migration → migration 走租約；用 regex 重放 migration 歷史 → 改讀 `sqlite_master`；匯入自己重寫一套打包 → `withLease` 打包、`inserts` 用 `insertChunks`；另把帳本重建與報告移進租約內）、改 1（`drizzle.config.ts` 拿掉 `d1-http` 與憑證，`pg` 依賴留到 4e4 和 CI 一起拿）、記 1（租約只擋產品寫入單元，不擋第 1 類寫入者與讀取：重載與步驟 13 要停 cron 或避開 09:00–09:59）、提 1（每天的 VM job 改用 D1 Read token，見下方待決）。
     - 4e3 交接：(1) 4e4 的順序加上 `scripts/migrate.ts`：建 shadow D1 → `import-copy`（內含 migration）→ 部署 Vercel → 換 VM 映像；之後每次有新 migration（10e1 的投影表起），先跑 `scripts/migrate.ts` 再部署（10b2 部署順序「隔天 08:30 converge 用新 migration 建表」在 D1 上不再成立）。(2) 4e4 移除 `pg`、`@types/pg` 與 CI 的 Postgres service（`TEST_DATABASE_URL`），CI 改跑替身加真 D1 整合測試。(3) 重載 D1 shadow 與步驟 13 的正式載入：停 cron 或避開 09:00–09:59；載入期間沒有讀取隔離，報告 ok 前不要用。(4) Will 2026-10-26 決定：VM 每天的 job 與匯入用同一把讀寫 token（不另建 D1 Read token）；步驟 13 的正式載入不記 Time Travel bookmark。(5) 真 D1：2026-10-26 22:xx 量到帳號當天寫入額度仍用完（7500 daily row write limit；`CREATE TEMP TABLE` 回 `SQLITE_AUTH`，不能用暫存表繞過），所以要寫入的檢查只能等 UTC 換日（台北 08:00）。不寫入的部分當晚已驗：新語句的形狀在 spike 資料庫 `EXPLAIN` 全部編譯成立（0 列寫入：`0002_writer_lease.sql`、租約取得的 upsert＋`WHERE`＋`RETURNING`、續期與釋放、守衛的 `not exists`、`write_attempts` 清理、drizzle 的帶表名衝突目標、多列 DO NOTHING、`drop table if exists`、`cast(… as text)` 讀回、`sqlite_master` 讀 DDL），`pragma table_info` 與 `sqlite_master` 在 D1 可讀（`pragma` 的型別回大寫，`columnsOf` 已轉小寫）。要寫入的部分寫成 `web/tests/d1-real-product.test.ts`（清空資料庫、migration、schema 物件與替身逐一相同、租約等待與 fencing、`json_each` 250 個 key、匯入報告 ok、列寫入 ≤ 2,000；只在 `D1_DESTRUCTIVE_TEST` 等於 `D1_DATABASE_ID` 時跑，替身上試跑 5 個全過），08:00 後對暫時資料庫 `freelance-agent-4e2a-check` 跑，之後 `cf d1 delete` 刪掉它。
-  - [ ] **4e4 CI、合併、上 shadow**（被擋於：4e3、Will 授權部署）：CI 跑一組對真 D1 的整合測試（batch 原子、守衛、租約、速率計數、每次最多 2,000 列寫入；專用測試資料庫，fork 的 PR 不跑）；合進 main；換過去的順序（避開 09:00–09:59 的 cron）：前一天晚上建 shadow D1、用 4e3 的匯入工具載入當晚的正式副本並驗證報告、部署 Vercel（env 換成 D1 三個 key、移除 `DATABASE_URL`）、換 VM 映像與 shadow env；隔天 09:xx 的 TS run 在 D1 上。驗收：CI 綠；匯入報告 ok；隔天 TS run `complete` 或只有來源失敗、after job 的 replay 與 check-novelty 跑完。
+  - [x] **4e4 CI、合併、上 shadow**（被擋於：4e3、Will 授權部署）：CI 跑一組對真 D1 的整合測試（batch 原子、守衛、租約、速率計數、每次最多 2,000 列寫入；專用測試資料庫，fork 的 PR 不跑）；合進 main；換過去的順序（避開 09:00–09:59 的 cron）：前一天晚上建 shadow D1、用 4e3 的匯入工具載入當晚的正式副本並驗證報告、部署 Vercel（env 換成 D1 三個 key、移除 `DATABASE_URL`）、換 VM 映像與 shadow env；隔天 09:xx 的 TS run 在 D1 上。驗收：CI 綠；匯入報告 ok；隔天 TS run `complete` 或只有來源失敗、after job 的 replay 與 check-novelty 跑完。
     - 回滾窗口內（到 4e4b 結束、Neon shadow branch 刪除前），VM 的 shadow env 檔同時保留 Neon 與 D1 兩組設定；回滾是 Vercel promote 回前一版、VM 的 `SHADOW_IMAGE` 改回原值。刪 Neon 資料要 Will 授權。
     - 進行中的比對窗口（Will 2026-10-26 要求盡快上 shadow，取代原本「排在 10-31 之後」）：replay 的 7 天窗口在 D1 上照算（它在 VM 本機跑，不受 D1 影響）；即時比對器的窗口見共同規格「D1 shadow 不每天收斂」。
     - 已授權（Will 2026-10-26）：把正式副本（VM 08:30 拍的正式 SQLite 快照，和現在每天載入 Neon shadow 的是同一份）載入 D1 shadow（一次；之後重載每次先問）；token 用現有的那把。
     - 需要人做的事：把 token 放進 Vercel、VM 的 shadow env 檔、CI 的 GitHub secrets（agent 從 `secrets/` 直接餵進指令、不印值，動手前問一次）；授權部署 Vercel 正式專案與更新 VM shadow 映像；spike 結束後刪 spike 資料庫。
+    - 4e4 上 shadow（2026-11-03 10:0x–10:5x，Will 授權「現在部署」與刪 `freelance-agent-4e2a-check`）：程式完成待驗收（驗收的「隔天 TS run」與 after job 要等 11-04）。CI：GitHub secrets 三個（`D1_TEST_DATABASE_ID` 指向新建的 CI 專用庫 `freelance-agent-ci-test`）；PR #2（`4e-d1`→dev，merge `8cb4635`）綠；release PR #3 第一輪 `d1` 紅：測試清空資料庫走 client，DDL 守衛擋下租約表的 `DROP TABLE`，所以同一個庫只有第一次能跑；`87ab392` 改走 transport，本機對已用過的 CI 庫 6 過，CI 推送與 PR 兩輪先後對同一個庫都綠；PR #3 merge 進 main `6c33182`。D1：刪 `freelance-agent-4e2a-check`；建 shadow 庫 `freelance-agent-shadow`（ENAM、無 replica，名稱刻意不符 `-(check|test)$`，破壞性測試會拒絕它）。VM：映像 `freelance-agent-shadow:8cb4635`（另 tag `:6c33182`；兩者之間映像用到的 `web/src`、`scripts`、`drizzle`、`deploy`、lockfile 無差異），`/opt/freelance-shadow` checkout `6c33182`；新 env 檔 `/etc/freelance-agent/shadow-d1.env`（root 0600：D1 三個 key＋`PORTFOLIO_CATEGORY_PROJECTS`），舊 `shadow.env`（Neon）保留；10:30 after job 跑完後用它的副本 `2026-11-03-1030.sqlite3` 一次匯入：26 張表 `same`、`digest_novelty` 5831 rebuilt、`d1_rows_written` 28814、`import ok`（報告 `/var/lib/freelance-shadow/reports/import-2026-11-03.json`）；`shadow-compose.env` 改 `SHADOW_IMAGE=freelance-agent-shadow:6c33182`、`SHADOW_ENV=/etc/freelance-agent/shadow-d1.env`（備份 `shadow-compose.env.bak-c247200`），`docker compose config` 過。Vercel：production env 加 `CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`D1_API_TOKEN`（sensitive），刪 `DATABASE_URL`，`vercel env ls production` 是 8 個名稱、無寄送憑證；`6c33182`（`web/` 與部署時本機 tree 相同）部署到正式專案 `freelance-agent-fpy1yk482`，alias 不變，alias 與部署網址的 `/api/cron` 未登入 302。回滾：Vercel promote 回 `freelance-agent-5knxy7mjg`（它帶部署當時的 `DATABASE_URL`）；VM `cp shadow-compose.env.bak-c247200 shadow-compose.env`。同日舊映像最後一次 after job：replay same（66 項）、novelty 帳本 same，但即時比對器 `opportunities` 有 1 項 logic 差異，job exit 1（11-01 也一樣）；比對器在 4e3 已刪，不追。未跑：11-04 09:xx 的 TS run 在 D1 上 `complete`（或只有來源失敗）、10:30 after job 的 replay、check-novelty、check-storage-triggers。「在 4e4 合併時一起改寫的段落」同日改寫。
     - 4e4 準備（2026-10-26 23:3x，分支 `4e-d1` 的 `afebf31`；不需部署授權的部分，CI 過：PR #2 run `41551184578`（2026-11-03））：CI 的 `web` job 拿掉 Postgres service 與 `TEST_DATABASE_URL`；新增 `d1` job（`pnpm test:d1` = `d1-real-product` 與 `d1-real` 兩檔；fork 的 PR 不跑；`concurrency: d1-real` 一次一個，因為每次都清空同一個資料庫；secrets 缺任一個就失敗，不讓測試自己 skip 成綠）。要的 GitHub secrets：`CLOUDFLARE_ACCOUNT_ID`、`D1_TEST_DATABASE_ID`、`D1_API_TOKEN`；CI 專用資料庫要命名成 `freelance-agent-<…>-test`（例如 `freelance-agent-ci-test`）：`d1-real-product` 在 `beforeAll` 用 Cloudflare API 讀資料庫名稱，不符 `^freelance-agent-[a-z0-9-]*-(check|test)$` 就整組不跑（CI 兩個 env 取自同一個 secret，id 相等的檢查擋不住填錯 id，而 shadow 與之後的正式資料庫在同一個帳號）。假 token 實測：401 時 5 個測試全部沒跑、exit 1。`pg`、`@types/pg` 移除（lockfile 用 pnpm 11.2.2 產生，和 CI、shadow 映像同版）。本機：actionlint 0、`pnpm typecheck` 0、`pnpm boundaries` 過、全套 37 檔 438 過 6 skip、`pnpm build` 0。
   - [ ] **4e4b D1 shadow 觀察 3 天**（被擋於：4e4）：驗收：連 3 天 TS run 在 D1 上結束（`daily_runs` 有當天那列）、replay same 或差異逐項解釋、check-novelty 0 缺 0 多；每日請求數與列寫入（`daily_runs.result` 的 `d1_requests`、`d1_rows_written`）記進進度表；之後刪 Neon shadow branch（Will 授權）與 VM env 的 Neon 那組。
   - 消費端（2026-10-26 量）：`rg -l '@/db/client|\.\./src/db/client' web/src web/scripts web/tests`（38 個檔）；`rg -l '@/db/schema|db/schema"' web/src web/scripts web/tests`（12 個）；`rg -n 'writeTransaction|readTransaction' web/src web/scripts`；`rg -n 'pg_advisory|::text|::jsonb|jsonb|any\(|COLLATE|to_char|lock_timeout|plpgsql' web/src web/scripts web/drizzle -g '!**/meta/**'`；`rg -n 'DATABASE_URL|from "pg"|"pg"|db:migrate' web deploy .github AGENTS.md -g '!**/node_modules/**'`（含 `web/package.json` 的 `pg` 依賴與 `db:migrate`、`web/.dependency-cruiser.cjs`、 `deploy/compose.shadow.yaml`、`deploy/shadow.Dockerfile`、VM 的 shadow env、`web/scripts/verify-fingerprints.ts`、`.github/workflows/ci.yml` 的 postgres service、`web/tests/helpers/db.ts`、`web/drizzle.config.ts`、`AGENTS.md` 的 `TEST_DATABASE_URL`、步驟 11 離線 demo 的 PGlite）。
   - 不能動：已存雜湊與 `external_id`（N2）；snapshot 位元組；10c 的寄送語意（claim 先提交、不確定不重試）；VM 上的 Python 正式系統。
-  - 受影響、在 4e4 合併時一起改寫的段落：全域約束的 production env 白名單（步驟 5 的驗收看 `vercel env ls` 的 key）、Goal（「代管的 Postgres」）、範圍（Postgres schema、SQLite ↔ Postgres 收斂）、前提的環境（Neon 專案）、不變量表（唯一約束、advisory lock、trigger、text JSON、demo 的 PGlite）、步驟 11（demo 改 `node:sqlite`）、12（反向腳本：在停用 cron 後匯出到本機 SQLite，再照原本的 upsert 規則回寫）、13（D1 沒有資料庫角色，runtime 角色與 REVOKE 那個前置決定要改寫；回滾評估 D1 Time Travel）、14（Neon 退役）、`AGENTS.md` 與 README 的驗證段。
-  - 完成後的狀態：10e1 在 D1 上做（`wip/10e1-postgres-projection` 分支只當參考）；D13 的 Neon 傳輸預算改成 D1 的每日列讀取與列寫入預算。
+  - 受影響、在 4e4 合併時一起改寫的段落（2026-11-03 已改寫）：全域約束的 production env 白名單（步驟 5 的驗收看 `vercel env ls` 的 key）、Goal（「代管的 Postgres」）、範圍（Postgres schema、SQLite ↔ Postgres 收斂）、前提的環境（Neon 專案）、不變量表（唯一約束、advisory lock、trigger、text JSON、demo 的 PGlite）、步驟 11（demo 改 `node:sqlite`）、12（反向腳本：在停用 cron 後匯出到本機 SQLite，再照原本的 upsert 規則回寫）、13（D1 沒有資料庫角色，runtime 角色與 REVOKE 那個前置決定要改寫；回滾評估 D1 Time Travel）、14（Neon 退役）、`AGENTS.md` 與 README 的驗證段。
+  - 完成後的狀態：10e1 在 D1 上做（Postgres 版的參考 commit `48b4dd6`，分支 `wip/10e1-postgres-projection` 已於 2026-11-03 刪除）；D13 的 Neon 傳輸預算改成 D1 的每日列讀取與列寫入預算。
 
 - [ ] **5. TS 端排程骨架（shadow 部署）**（被擋於：步驟 4、D2、D5）
   - 實作狀態（2026-10-24，Will 授權部署）：`199bef1` 起正式專案部署（alias `freelance-agent-sigma.vercel.app`，Protection 未登入 302）；production env 只有 `DATABASE_URL`（shadow pooled）、`CRON_SECRET`、`DIGEST_RECIPIENT`、`PORTFOLIO_CATEGORY_PROJECTS`。來源啟用寫在程式（`web/src/modules/collection/registry.ts`），不放 `discovery_settings`：shadow 每天早上被正式副本覆蓋，Python 的設定契約也不收額外 key。手動觸發（01:17）回 `not due before 09:00 Asia/Taipei`，shadow 沒有寫入。
@@ -420,6 +426,7 @@
     - 記：`readNotification` 對每筆職缺跑一次 `qualify` 並丟掉結果，只因 Python 的 `preview()` 會算，算的時候丟例外就讓整封信變 rejected（stage template）。切換前必須一致；D6 後併入下面步驟 14 的 9a 照抄一起處理。
 
 - [ ] **10. 摘要建置與寄送路徑（shadow 只建不寄）**（被擋於：步驟 9、D9）
+  - **2026-11-03 起被 D22 取代**（Will：不建摘要、不寄信）：10a（來源結果）與 10e（投影）保留並繼續；10b、10b2、10c 的程式由新的 10f 刪除，下面的實作紀錄保留為歷史；10d 取消；驗收改成只看 10a、10e、10f。
   - 範圍：
     - `daily_runs` claim 與 `digest_outbox` 狀態機。
     - 摘要建置、寄送（D9 選的通道）、MIME 預覽 sha256 校驗（`bootstrap/jobs.py:21-24`）。
@@ -452,78 +459,283 @@
     - 10c 寄送路徑（shadow 結構上不能寄）：`claimDigest`／`finishDigest`／`dispatch`（`scheduler.py`），寄送 step `maxRetries = 0`；MIME 由 TS 自己組（multipart/alternative、utf-8、固定 boundary 與 Message-ID，同一 snapshot 永遠是同一串位元組），預覽 sha256 由 TS 算，不沿用 Python 的值；SMTP 用 nodemailer 只當傳輸層（`raw` 寄出我們組好的位元組，Node 沒有內建 SMTP client），連 `smtp.gmail.com:465`、驗憑證。寄送憑證的 env 名稱在步驟 13 才存入，缺 env 時寄送 step 回 `not_configured`、不 claim。驗收：「不確定寄送不重試」（sender 丟例外、沒有 receipt、程序在 claim 後中斷，三種都留在 `attempted`／`unknown`，再跑一次不會寄）、sha256 不符拒寄、snapshot 改變拒寄、`existing_snapshot_requires_review`。mutation：寄送 step 允許重試、`finishDigest` 接受非 `attempted` 的列，測試各自失敗。1d 實寄（合成信）在這一步做，需要 Will 把 SMTP 憑證存進 spike 專案的 env。
     - 10c 實作狀態（2026-10-26，本機完成，未部署）：`notifications/delivery.ts`（`buildMessage`、`dispatch`、`deliver`、`smtpPassword`）、`platform/smtp.ts`（`openGmail`：nodemailer 的 `SMTPConnection`，一條 TLS 連線 connect → login → send，和 Python `SMTP_SSL`＋`login`＋`sendmail` 同一個流程，所以登入失敗發生在 claim 前、摘要留 pending；不用 `createTransport`，它的 `verify()` 與 `sendMail()` 各開一條連線，第二條在 claim 後才登入失敗會變成 unknown）。寄送接在收尾 step 的 `finishDaily` 裡（和 `run_daily` 同一處），`finishStep` 本來就是 `maxRetries = 0`，回傳改成 `{status, delivery}`；組信取代原本只為檢查而呼叫的 `render`。寄送開關就是 env：只有 `GMAIL_APP_PASSWORD`（帳號就是 `DIGEST_RECIPIENT`，和 Python 設定檔的 email 必須等於收件者同義，所以只多一個 secret），沒設時 `delivery: not_configured`、不 claim、result 不多欄位，shadow 行為不變。和 Python 的刻意差異（D17）：MIME 自己組（base64 的 text 與 html 兩段、From／To 用 snapshot 存的收件者，所以位元組只由 snapshot 與 intent id 決定）；sha256 是 TS 自己的值。依賴：`nodemailer` 10.0.16（2026-10-07 發布，無依賴，自帶型別）。驗證：`tests/delivery.test.ts` 15 例（真 Postgres、假 SMTP client）：sender 丟例外／沒有 receipt／claim 後中斷三種都停在 unknown／attempted 且再跑不寄、`finishDigest` 不收非 attempted、sha256 不符在連線前拒寄、登入失敗留 pending、snapshot 改變拒寄（測試裡暫停不可改 trigger 才做得到）、`existing_snapshot_requires_review`、未設定不 claim、組信位元組固定與只寄給驗證過的帳號；`src/platform/smtp.test.ts` 3 例（本機 socket：對方斷線、對方不回應、格式不符不連線）。mutation 9 項全紅：step 允許重試、`finishDigest` 不限 attempted、sender 失敗後重試、拿掉 sha256 比對、拿掉 snapshot 比對、拿掉收件者接受檢查、拿掉 pending 檢查、reused 也寄、`openGmail` 不聽 error／end 事件（兩個測試逾時）。因為先寫實作再寫測試，測試的鑑別力以這些 mutation 證明，不是先紅後綠。對抗式審查（fresh subagent）：沒有找到重寄或誤標 sent 的路徑；改 3：(MED) 連線、TLS、逾時錯誤在 nodemailer 只走 `error` 事件、不呼叫 connect／login 的 callback，原本 `openGmail` 會永遠不結束、run 停在 running 到函式被殺，改成兩段等待都聽 `error`／`end` 並加上面的 socket 測試；(LOW) 一條對 `PyDict` 用 `toHaveProperty` 的空斷言；(LOW)「沒有 receipt」補再跑不寄。記 1：Workflow SDK 自己說 step 本體在重新投遞時可能跑兩次（`workflow` 5.2.3 的 `step-executed-multiple-times` 文件），`maxRetries = 0` 不是「最多一次」；擋住重寄的是 `claimDigest` 的條件式 UPDATE（`pending → attempted` 只有一個呼叫者拿得到列）與 `deliver` 只處理 pending。1d 實寄（2026-10-26）：從 spike 專案用本步驟的 `buildMessage` 與 `openGmail` 寄出合成信，Gmail 接受 1、拒收 0（`spikes.md` 1d）。Will 確認收件匣收到、顯示正常。正式專案上的寄送要到步驟 13 才有憑證。
     - 10a 修正＋10c 上 shadow（2026-10-26 12:3x，Will 授權部署）：`86b62be` 部署到正式專案（`freelance-agent-5knxy7mjg`，alias 不變；部署前 `vercel env ls production` 仍是白名單 6 個名稱、沒有 `GMAIL_APP_PASSWORD`，所以收尾 step 回 `not_configured`、不 claim；alias 與部署網址的 `/api/cron` 未登入都是 302）。VM 映像不用換（沒有 migration，比對器與 replay 不讀這兩處改動）。回滾：Vercel promote 回 `kzojngp21`。未跑：10-27 第一次自然執行，確認 cryptojobslist 的 detail 是 ok、workflow 回傳 `delivery: not_configured`、`digest_outbox` 仍是 pending。
-    - 10e 共用讀取模型（D16、D18，2026-10-26 新增，排在 10c 後；D19 之後被擋於步驟 4e；一個 session 做不完，拆成 10e1、10e2，依序做）：取代全表 `listIn`，UI 與摘要都讀同一份投影。讀取模型照 D18 的 P1：依 settings revision 存評估狀態與排名基分，SQL 只算和時間有關的部分（是否過期、新鮮度加分）並分頁，只補讀當頁；補讀時用 TS 重算並核對 SQL 給的分數，不符就丟錯。D18：不做跨來源合併，每筆 opportunity 是只有自己一個成員的群組；`members: [自己]`、成員 token 公式（fingerprint、tracking revision、內容版本雜湊、applications token）、`observation_fingerprints`、`novelty_keys`、內容版本的主卡選擇（`display_basis`）照舊，所以 DTO、snapshot 與 Python 回滾時的 render 都不變。
+    - 10e 共用讀取模型（D16、D18，2026-10-26 新增，排在 10c 後；D19 之後被擋於步驟 4e；Will 2026-11-03 放寬：10e1 可在 4e4b 觀察期間於分支上開工，合併等 4e4b 驗收過，觀察期發現儲存層問題時分支跟著接上修正；一個 session 做不完，拆成 10e1、10e2，依序做）：取代全表 `listIn`，UI 與摘要都讀同一份投影。讀取模型照 D18 的 P1：依 settings revision 存評估狀態與排名基分，SQL 只算和時間有關的部分（是否過期、新鮮度加分）並分頁，只補讀當頁；補讀時用 TS 重算並核對 SQL 給的分數，不符就丟錯。D18：不做跨來源合併，每筆 opportunity 是只有自己一個成員的群組；`members: [自己]`、成員 token 公式（fingerprint、tracking revision、內容版本雜湊、applications token）、`observation_fingerprints`、`novelty_keys`、內容版本的主卡選擇（`display_basis`）照舊，所以 DTO、snapshot 與 Python 回滾時的 render 都不變。（2026-11-03 步驟 11 註：D22／10f 刪掉摘要、snapshot 與 render 後，這個理由只剩 golden 比對；`members`、token 公式與 `{id: token}` 的回饋簽名隨 golden 退役改寫，見步驟 11 的完成前設計審查。）
       - 10e1 投影與維護：衍生表 `discovery_items`（每筆 opportunity 一列）與 `discovery_versions`（每個內容版本一列），加進 `DERIVED_TABLES`（converge、replay、步驟 12 反向腳本都從 SQLite 副本重建，不回讀 Neon）。寫入時存：當作未過期算出的狀態、`qualify` 理由與分類理由分開存（讀取時照 `evaluate` 的順序組回）、截止到期時刻（`timestamptz`；只有日期的存隔天 00:00Z，溢位存 null）、排名與卡片要的欄位、novelty 對、settings revision。讀取時算：是否過期、freshness、排名、候選、顯示的 `review_status`、主卡用哪個版本。tracking 與 applications 讀取時從各自的窄表 join。維護：`insertRecord`／`saveRecord` 與 `ingestResendBatch` 同交易重算該筆，`replaceSettings` 同交易重算全部（實測要在寫入鎖 5 秒等待內），讀取時 settings revision 不符就丟錯。新程式用 TS 原生型別，只在既有消費端邊界轉 `PyDict`。這一步讀取端仍走 `listIn`，行為不變。驗收：參考實作（從原始列直接跑 `evaluate`／`recommendation`／`isCandidate`）在多個 `now`（aware 截止前、當下、後；只有日期的截止跨 UTC 日界；只有版本有截止）和投影讀取結果相同；增量投影等於整批重建（含改設定、新增版本）；converge 重建後相同。mutation：寫入時判斷過期、設定變更不重投影、新增版本不重算該筆，測試各自失敗。
-      - 10e2 讀取端切換：`list`／`group`／`feedback`／`createDigestIn` 改讀投影；刪 `listIn` 與跨來源合併（`groupItems` 只剩單筆群組的組裝）；ranking 與 render 的 Python `round`／格式化改原生（步驟 14「現在就原生」那一項）；在 TS 每日執行記錄「近 7 天候選裡跨來源同（正規化）職稱的配對數」（D18 的觸發量測，切換後仍會跑）。驗收：正式量級下一次清單與一次回饋的 Neon 讀取量、摘要耗時；replay 照常逐位元組比對，差異逐項解釋。mutation：token 拿掉內容版本雜湊（舊畫面在新版本後仍可回饋）、`unseen` 不讀 `observation_fingerprints`（已通知職缺的新版本不再出現於摘要）、主卡不依可能符合的版本選擇，測試各自失敗。
-    - 10d 受保護的操作頁（被擋於：步驟 11 的 Origin 檢查與 body 上限）：`/ops/recovery`（列出隔離信件與卡住的 `running`；把一封 rejected 標回 `retry_pending`，取代 `bootstrap/recovery.py`）、`/ops/digest`（預覽 MIME 與 sha256，帶相符的 sha256 才寄既有 `pending`，取代 `gmail_smtp_cli`）。憑證只在 Vercel，不複製到本機，所以用頁面不用本機 script（盤點 §4 已定）。驗收：`retry_mail` 的 Python 案例 TS 版、sha256 不符拒寄、跨來源 Origin 被擋。mutation：拿掉 sha256 比對，測試要失敗。
+        - 10e1 實作狀態（2026-11-03，分支 `10e1` 的 `526a1c1`、`f23f2f2`，本機完成，未推送、未合併、未部署；合併等 4e4b 驗收）：在 D1 上做，和上一條原文的差異與理由：
+          - 投影只存 SQL 排名與篩選要的欄位，不存評估理由與卡片欄位：`discovery_items`（`opportunity_id` 主鍵、外鍵到 `opportunities`；`fingerprint`、`review_status`、`deadline_at`（`novelty` 欄位在 10e2 刪除，見 10e2 實作狀態）、`published_at`、`settings_revision`、`excluded`、`base_tenths`）與 `discovery_versions`（`(opportunity_id, fingerprint)` 主鍵，後五欄同）；migration `web/drizzle/0003_discovery_projection.sql`。理由：P1 本來就要求補讀當頁時用 TS 重算並核對，當頁（與 10e2 的摘要入選者）反正要讀原始列，存理由是第二份要維護的衍生資料，必要條件不成立。`excluded` 是「截止前」的狀態（含分類），`base_tenths` 是分類分 ×7 加每個確認條件 25（推薦分的十分位，未計 tracking 與新鮮度）。
+          - 時間存 UTC 文字 `YYYY-MM-DDTHH:MM:SS.ffffffZ`（以文字排序），不是原文的 `timestamptz`；只有日期的截止存隔天 00:00Z；早於 1 年存 `0000-…`、晚於 9999 年存 null（截止永不到、發布時間未知）。不用整數微秒：9999 年的微秒值超過 2^53，D1 REST 的 JSON 數字會失真、client 讀回時 fail closed（1f (e)）。觸發：要在 SQL 做時間算術時再改。
+          - 共用同一份規則：`qualify` 拆成 `qualifyUnexpired`（不看 `now`）與 `expire`（套用截止），`evaluate`＝`evaluationAt(evaluateUnexpired(…))`；推薦分抽出 `publishedAt`、`confirmedCount`。新鮮度的天數比較改成整數微秒，和原本「秒數除以 86400」在整數輸入上結果相同（不是 D17 差異；golden 與全套測試照舊通過，`526a1c1`）。
+          - 維護：`Records` 每次寫紀錄、`ContentVersions.add` 每次寫版本，同一單元一起 upsert 投影列（`Records` 建構時帶單元讀到的 `Settings`）。`replaceSettings` 移到 `services/discovery.ts`（discovery 模組不能 import legacy／collection），在同一頁面單元讀全部紀錄與版本，用 `UPDATE … FROM json_each(?)`（每句一個 ≤ 90 KB 的 JSON 參數，經 `Writes.statement()`）重寫每列的設定欄位，所以整表在一個請求內（4e2b 交接 (2) 的解法；2,500 筆在替身上是 2 個請求）。
+          - 重建：`DERIVED_TABLES` 加兩表；`RebuildDerived` 多收租約內的 `send`（投影表是租約表）；匯入（`scripts/import-copy.ts`）與 replay 都從副本 `rebuildProjection`。
+          - 讀取（`listPage`，10e2 之前沒有呼叫端）：第一個請求做一致性檢查（列數和來源表相等、沒有舊 revision 的列）與 SQL 排名分頁（過期、新鮮度、候選、分數、tracking 與 applications 用窄表 join；時間以 SQL 字面量帶入，避開 100 個參數上限）；第二個請求只補讀當頁的紀錄、版本、tracking、applications，在 TS 照 `list_in` 組回並逐筆核對候選與分數，不符丟 `ProjectionMismatch`（兩次請求之間有寫入時重試一次）。`now` 必須是 UTC。
+          - 驗證：`tests/projection.test.ts` 7 個（6 個 `now`：aware 截止前 1 µs／當下／後 1 µs、只有日期的截止的 UTC 日界兩側、發布滿 2 天與 7 天；只有版本有截止且只有版本可能符合；興趣、略過、已投、stage；分頁是全排名的切片；novelty 對；增量維護在收案、新版本、回饋、改設定後都等於整批重建；過期投影與欄位竄改被拒；非 UTC 被拒）；`ops.test.ts` 匯入後 `listPage` 等於 `list`；`scale.test.ts` 2,500 筆分頁與改設定一個寫入請求；`d1-real-product.test.ts` 加真 D1 的 90 KB `json_each` 參數與 `replaceSettings`（CI 的 d1 job 才跑）。mutation 10 項全紅：截止不在讀取時套用、改設定不重投影、新版本不投影、更新紀錄不重投影、週新鮮度、applications、只有日期的截止提前一天、興趣加分、忽略版本選項、忽略 stage（第一輪後兩項存活，補 fixture 後紅）。`pnpm typecheck`、`pnpm boundaries`、`pnpm build` 0；`pnpm test` 38 檔 447 過、7 skip（審查修正前；修正後見進度表）。
+          - 設計審查（fresh subagent，完成前，8 項）：改 4（投影表加外鍵到 `opportunities`、`Writes.statement()` 的註解寫明正式用途、當頁 applications 只讀當頁、本段補實際形狀）；記 2（時間存文字，理由見上；兩個請求加重試：單一請求要在每句重複排名子查詢、讀取列數倍增，交 10e2 依 D13 量測決定，觸發：重試次數或核對失敗出現在 log）；交 Will 1（下一點）；駁回 1（nit：replay 經 `services/digest.ts` 轉出 `rebuildProjection`，因為 replay 重建的就是摘要要讀的資料）。另外自己補的：原地重建指令 `scripts/rebuild-projection.ts`（`rebuildProjectionInPlace`；增量測試改用它當「整批重建」的對照，並從空表開始驗一次）。另記：每次讀取的一致性檢查約多讀 4–6 × 筆數列，併入 10e2 的 D13 讀取量測。
+          - code review（`/code-review` medium，2026-11-03，10 項）：改 6（部署順序改成重建在部署之後；`Writes.statement()` 帶位元組數，最後一批超過 4 MB 時在寫入前失敗，`write-units.test.ts` 加案例、拿掉檢查時紅；`json_each` 分塊用位元組計算；`rebuild-projection.ts` 結束時檢查完整性；它在 09:00–09:59 拒絕執行；重建與 `settingsRead` 共用 `settingsOf` 的預設設定）；記 2（改設定在租約內讀全表 3.2–3.4 秒：觸發條件見下一點；排名查詢裡版本子查詢重複計算：10e2 從 iad1 量 `listPage`，超過 1 秒就改成先算一次的子查詢）；駁回 2（「daily 與 replay 傳台北時間的 `now`」不成立：`daily.py:20` 與 `PyDateTime.now()` 都是 UTC，golden 的 `generated_at` 全是 `+00:00`，非 UTC 時讀取 fail closed；「`novelty` 欄位 10e1 沒有讀取端」是計畫要求存的，紀錄本身不帶 `novelty_keys`，只有 snapshot 的 item 帶）。修正後 `pnpm test` 38 檔 447 過、7 skip，typecheck、boundaries、build 0。
+          - 真 D1 正式量級（2026-11-03 13:0x，Will 同意，對 `freelance-agent-ci-test`，Mac → ENAM，不是 iad1；一次性腳本只印計數與耗時）：灌 2,450 筆（每筆約 3.5 KB）12 個請求、17.3 秒、寫 12,396 列。`replaceSettings` 3 次：每次 4.5–5.8 秒，其中「取租約＋讀全表」的請求 3.2–3.4 秒、寫入請求 9 句 181 KB 0.5–1.3 秒，每次寫 2,456 列；`listPage`（50 筆）1.0–1.4 秒。結論：改設定在一個寫入請求內成立（4e2b 交接 (2) 解決）。原文「實測要在寫入鎖 5 秒等待內」：5 秒是 UI 等租約的上限，不是單元本身的耗時；但改設定持有租約約 4–6 秒，期間另一個 UI 寫入可能等滿 5 秒回 409（推論）。iad1 的讀取應較快（1f 補充：Mac 讀 17.2 MB 要 2.63 秒），10e2 從 Vercel 再量一次，連同 `listPage` 的耗時與列讀取併入 D13；觸發：iad1 上改設定超過 5 秒，就改成不在同一單元讀全表（例如只讀投影列與 job 欄位）。量測連灌資料共寫 19,764 列（當天 UTC 另有 4e4 匯入 28,814 列）。部署順序：合併後先 `scripts/migrate.ts`（建出空的新表），再部署 Vercel 與 VM 映像（會維護投影的程式），最後 `scripts/rebuild-projection.ts`（在 D1 上原地重建，持有租約、讀 D1 自己的列，不重載副本；09:00–09:59 拒絕執行；結束時檢查列數與 revision，不完整就 exit 非 0，重跑即可）。順序不能反過來：重建之後若舊程式還在寫，新紀錄沒有投影列，讀取會一直拒絕（code review 指出）。投影的推導改變時也重跑它。
+      - 10e2 讀取端切換：`list`／`group`／`feedback`／`createDigestIn` 改讀投影；刪 `listIn` 與跨來源合併（`groupItems` 只剩單筆群組的組裝）；ranking 與 render 的 Python `round`／格式化改原生（步驟 14「現在就原生」那一項）；在 TS 每日執行記錄「近 7 天候選裡跨來源同（正規化）職稱的配對數」（D18 的觸發量測，切換後仍會跑）。驗收：正式量級下一頁清單與一次回饋的 D1 列讀取量、摘要耗時；replay 照常逐位元組比對，差異逐項解釋。mutation：token 拿掉內容版本雜湊（舊畫面在新版本後仍可回饋）、`unseen` 不讀 `observation_fingerprints`（已通知職缺的新版本不再出現於摘要）、主卡不依可能符合的版本選擇，測試各自失敗。
+        - 10e2 設計盤點（2026-11-03，分支 `10e2`，疊在 `10e1` 上；開工時設計審查 11 項已分流，結果併入本段）：舊實作就是規格，每項寫去向。
+          - 讀取路徑：
+            - `list(db, now)`：從正式程式刪除。
+              - 全表組裝（`listReads`、`assembleList`）搬到 `web/tests/helpers/reference.ts`，當投影讀取的參考實作。
+              - 正式只有分頁的 `listPage`，步驟 11 的 UI 用它，不得一次讀全部（ADR 2026-10-26「no full-table recompute remains」）。
+            - `group(db, key, now)`：改成只組那一筆，成為單一成員群組（D18 A3）。
+            - `feedback`：寫入單元只讀那一筆的紀錄、版本、tracking、applications 與設定，不再讀全表；token 比對照舊。
+            - `createDigest`：改成 `listPage` 讀全部候選（SQL 排名，每筆經 TS 重算核對），再 `asGroup`，再沿用現有的 `selectUnseen` 與帳本。
+              - 不另做輕量候選。審查指出必要條件沒有證據：D1 不收傳輸費，摘要一天一次，約 2,450 列；而輕量路徑會讓被壓下的候選不經核對。
+              - 當天既有的 digest 與來源狀態放進排名同一個請求。
+          - 摘要的一致性規則（記）：
+            - 投影過期或不完整（`checkState`），或兩次請求之間有寫入且重試一次後仍不符時，建摘要失敗。daily run 記 `failed`／`daily_processing_failed`，照規範不自動重試。
+            - 復原：先跑 `scripts/rebuild-projection.ts`，再用 10d 的復原頁重跑當天。10d 之前的復原方式是手動刪掉當天 `daily_runs` 那列，再觸發 cron，每次先問 Will。
+            - `ProjectionMismatch` 重試有計數：client 計數器 `projection_retries`，寫進 `daily_runs.result` 頂層；`check-storage-triggers` 遇到大於 0 就標出。
+          - 分組：`groupItems` 的 union-find 跨來源合併刪除，改成 `asGroup(item)` 組單一成員群組。
+            - members、token 公式、`observation_fingerprints`、`novelty_keys`、`display_basis` 照舊。
+            - `identityKeys` 保留，novelty 還要用。
+            - render 對沒有 `members` 的 item 重新分組的後備分支刪除：唯一呼叫端渲染的是 snapshot，item 一律帶 `members`。
+          - golden：拿掉合併後有 5 個測試紅（2026-11-03 實驗：`discovery.test.ts` 的 bridge 案例；`scenarios.test.ts` 的 `url_and_content_grouping`、`group_feedback_atomic_and_stale`、`digest_novelty_and_uncertain_delivery`；`ops.test.ts` 的 replay 合成案例）。全都是合成情境刻意讓兩筆共用 URL key 而合併；正式資料從未合併過（D18 事實）。
+            - bridge 案例：刪除，它驗的機制已經不存在。
+            - 三個情境：改 `gen_golden.py` 的輸入，讓共用 key 的那幾筆改用各自不同的 URL，然後重產 golden。群組回饋的原子性改用同一筆的舊 token 驗。
+            - 補一個只在 TS 跑的情境：兩筆共用 URL key、各自成卡，前一筆已通知後，後一筆因為共用 URL key 而被壓下。這列為 D17 差異：Python 在回滾窗口內會把它們合併成一張卡。
+            - replay：真實副本照常逐位元組比對。
+          - 原生化（步驟 14「現在就原生」）：
+            - ranking 的 `roundFloat(score, 1)`、`roundToInt(completeness)` 換成原生。證據是窮舉全部分數組合，原生與原寫法結果相同，寫成測試。注意分數在浮點裡不一定剛好是 0.5 的倍數，例如 59.49999999999999。
+            - render 的工時格式化不換（審查的 nit，駁回）：render 輸出不存資料庫，但 render 的 golden 用 `%g` 的邊界值（`1e-05`、`10**20`）逐位元組比對，換原生只換來一份差異清單、沒有功能上的好處。步驟 14 刪 Python 時連同 golden 一起換。render 不再接受沒有 `members` 的 item（後備分支刪除），golden 少掉直接傳 `store.list()` 的那一例。
+            - 評估理由裡的 `formatG`、`formatThousands0f` 不換：評估文字存在 `opportunities` 列，Python 回滾時會讀到。D6 窗口結束後隨步驟 14 再換。
+          - D18 觸發量測：建摘要之後的獨立步驟，失敗只記錄、不影響摘要。
+            - 範圍是當天候選中發布在 now 前 7 天內、跨來源、職稱經 `text()` 正規化後相同的配對數，寫進 `daily_runs.result` 頂層的 `cross_source_title_pairs`。發布時間未知的候選另記 `cross_source_unknown_published`，不默默排除。
+            - 讀它的人：`check-storage-triggers`（VM after job）在配對數達 3 時標出、exit 1，接著由 Will 人工抽樣（D18）。
+          - 量測：
+            - 替身回報的 `rowsRead` 是傳回列數，不是 D1 計費的掃描列數。一頁清單、一次回饋的列讀取，要在真 D1（`freelance-agent-ci-test`）上量，要 Will 同意。
+            - iad1 的耗時：建摘要由部署後每日執行的 step 耗時量（`workflow inspect`）；改設定與分頁由步驟 11 接上 UI 後量。10e1 的兩個觸發條件照舊。
+          - 新機制：沒有新表、沒有新的讀取形狀。新增的只有兩個計數（`projection_retries`、`cross_source_*`），必要條件分別是 10e1 的重試觸發與 D18 的觸發量測。
+        - 10e2 實作狀態（2026-11-03，分支 `10e2` 的 `742e662`、`76cd816` 與審查修正，本機完成，未合併、未部署；合併等 4e4b 與 10e1）：和上面設計盤點的差異如下。
+          - golden 改用「讓 Python 也一筆一組」重產，而不是改情境的輸入。`gen_golden.py` 的 `single_member_groups` 把每個綁定了 `group_items` 的已載入模組都 patch 掉（實際是 discovery 的 public／rules／service、notifications 的 digest／store），排序鍵照抄 Python 的 `group_items`。
+            - 理由：改輸入會拿掉 `url_and_content_grouping` 要驗的 URL 正規化，這段讓 key 相撞的程式 novelty 仍在用。
+            - 代價：這三個情境（`url_and_content_grouping`、`group_feedback_atomic_and_stale`、`digest_novelty_and_uncertain_delivery`）記錄的是「A3 之下的 Python」，不是正式 Python 的輸出（正式 Python 會合併）。這是 D17 差異。
+            - 其餘情境逐位元組不變（逐鍵比對）。改成 patch 所有模組之後重產，golden 也逐位元組不變。
+          - 投影的 `novelty` 欄位刪除（0003 migration 重產，未部署過）。原本留給輕量候選用，10e2 不做輕量候選之後它沒有讀取端。
+          - 摘要讀取（`digestCandidates`）：
+            - 第一個請求：一致性檢查、全表排名（不設 LIMIT），以及當天既有的 digest 與來源狀態。已有 digest 就直接回傳，不讀任何列。
+            - 第二個請求：整表讀取（不帶 id 清單；全部候選約 2,400 個 id，做成單一 JSON 參數約 164 KB，沒在真 D1 驗過），只組候選、逐筆核對。
+            - `listPage` 限制每頁 1–200 筆（`MAX_PAGE`），UI 不能一次讀全部；沒有對外匯出的「全部」值。
+          - D18 量測：在建摘要與寄信之前，一個請求內完成（排名＋全表職稱），不拉長「已寄出但還是 running」的時間。失敗記成 `cross_source_title_pairs: null`，`check-storage-triggers` 標出 `cross_source_unmeasured`。
+          - 重試計數叫 `read_retries`（盤點原寫 `projection_retries`），走 D1 client 的計數器與 `Usage`。UI 請求的計數沒有人保存，和 4e2b 交接 (3) 的 409 一起在步驟 11 決定記在哪裡。
+          - 驗證：
+            - typecheck、boundaries、build 0。`pnpm test` 39 檔 453 過、7 skip。
+            - 新測試：重試計數、單筆群組與舊 token 被拒、共用 URL 不合併且被壓下、新版本重新通知、D18 配對數、觸發訊號。
+            - `tests/ranking-rounding.test.ts` 用分類定義窮舉 150 個分數，原生與 Python round 相同。
+            - mutation 全紅：token 拿掉版本雜湊、`unseen` 不讀 `observation_fingerprints`（第一輪存活，補「新版本重新通知」後紅）、主卡不依可能符合的版本、重試不計數、回饋讀全表、同來源也算配對、摘要不核對、已有 digest 仍讀列、量測失敗當成 0。
+          - 審查（完成前，design-review 10 項＋`/code-review` medium 10 項，重疊合併後分流）：
+            - 改：量測位置、已有 digest 提前回傳、摘要只組候選且不帶 id 清單、不匯出「全部」、量測失敗另標、窮舉測試的分數從分類定義推導、render 丟 `PyError`、刪 `novelty` 欄位、golden patch 涵蓋所有模組。
+            - 記：golden 的做法（見上）、`read_retries` 的名稱與 UI 端的計數（步驟 11）。量測每天多做一次全表排名，約 2,450 列讀取，在 D1 每天 500 萬列內，推論。
+            - 交 Will：ADR 2026-10-26 寫的「no full-table recompute remains」。換到 D1 後，摘要每天在 TS 重算全部候選（約 97% 的列）；UI 只讀頁。要嘛修 ADR，要嘛縮小摘要範圍（例如 SQL 先用帳本濾掉已通知的候選）。
+            - 駁回：
+              - 「一筆不符就整份摘要失敗」：P1 明定不符就丟錯，復原步驟見設計盤點。
+              - `groupItems` 保留重新排序：`insertDigest` 對任何輸入順序都要正確，nit。
+          - 真 D1 量測（2026-11-03 15:xx，Will 同意；`freelance-agent-ci-test`，2,450 筆、每筆約 3.5 KB，Mac → ENAM；一次性腳本只印計數與耗時；`rows_read` 取自 D1 回應的 `meta.rows_read`，即計費的掃描列數）：
+            - 一頁清單（50 筆）：2 個請求，`rows_read` 15,252，0.9–1.2 秒。
+            - 一次回饋：2 個請求，`rows_read` 28–31，0.7 秒。
+            - D18 量測：1 個請求，`rows_read` 14,701，1.2 秒。
+            - 摘要的讀取（`digestCandidates`，2,450 個候選）：2 個請求，`rows_read` 19,609。耗時 38–39 秒，其中排名 1.4–1.9 秒、整表讀回 7.4–12 秒，其餘約 30 秒是 TS 重算全部候選；機器 load average 124，推論偏高。10e2 之前的摘要也在 TS 重算全部項目，10-26 在 Vercel 上收尾 step 的實測是 7.6 秒。
+            - D13 換算（推論）：每天 20 頁清單、20 次回饋、1 次摘要、1 次 D18 量測，約 34 萬列讀取，是每日 500 萬的 6.8%，低於 20% 的目標。每日執行收案的讀取另計。
+            - 新發現：建摘要在這份資料上失敗，`7500 string or blob too big: SQLITE_TOOBIG`。
+              - 原因（推論）：空的新庫裡 2,450 筆全都沒通知過，全進同一份 snapshot；每個 snapshot item 約 4.7 KB，量到的，整份約 11 MB，超過 D1 單一值 2 MB 的上限。
+              - 寫入 snapshot 的 `insertDigest` 從 4e2a 起就沒改過，不是 10e2 造成的。正式 shadow 每天約 55 筆、約 225 KB。
+              - 上限約是 420 筆新職缺（2 MB ÷ 4.7 KB）。超過時當天建摘要失敗、記 `daily_processing_failed`，照規範不自動重試。
+              - 可能觸發的情境：新來源第一次上線、連續幾天沒建摘要後累積、切換（步驟 13）的第一天。
+              - D22 後不再適用：TS 不建摘要（10f 刪除）。Python 的 SQLite 沒有這個上限。
+            - 量測期間寫了兩次種子資料：第一次量測腳本在建摘要時中斷，所以重灌一次，共 24,792 列。之後改成只讀不寫的量測（0 列）。當天（UTC）帳號累計推估約 7.5 萬列，沒有再寫。
+          - 未驗證：
+            - 真實副本上的 replay：部署到 shadow 後由每天的 after job 跑。
+            - iad1 的耗時：部署後由每日執行的 step 耗時量。
+    - 10f 刪除 TS 摘要與寄送（D22，2026-11-03 新增；疊在 10e2 之後；合併等 4e4b）：
+      - 範圍（舊實作就是規格，每項寫去向）：
+        - 刪除：`services/digest.ts` 的 `createDigest`、`checkLedger`、`rebuildNovelty`；`modules/notifications/` 的 digest（render）、outbox（`insertDigest`、`selectUnseen`、帳本）、delivery（組信、`deliver`）；`platform/smtp.ts` 與 `nodemailer` 依賴；`verify/replay.ts`、`scripts/replay-digest.ts`、`scripts/check-novelty.ts`；`discovery/rules.ts` 的 `unseen`／`seenIds`／`novelty` 與只給摘要用的 `publicItem` 欄位（若 UI 不用）；`tests/delivery.test.ts`、`novelty.test.ts`、摘要相關的 golden 比對與 `scale.test.ts` 的摘要段；`groupItems`／`asGroup` 只留 UI 需要的部分。
+        - 改寫：`services/daily.ts` 的 `finishDaily` 只記來源結果、D18 量測與 D1 用量，`daily_runs.result` 的 `status` 依來源結果決定，不再有 `intent_id`、`candidates`、`delivery_status`；workflow 收尾 step 照舊 `maxRetries = 0`。
+        - schema：`digest_novelty` 刪除（新 migration：租約下 `DROP TABLE`；`DERIVED_TABLES` 拿掉；匯入不再重建帳本）。`digest_outbox` 保留（歷史資料照搬，TS 不再寫入；不可變 trigger 保留）。
+        - VM shadow after job：拿掉 replay 與 check-novelty，只留 `check-storage-triggers`；`shadow-job.sh` 與 compose 改寫，換映像時一起換。
+        - env：`DIGEST_RECIPIENT` 只當 `daily_runs` 的鍵；`GMAIL_APP_PASSWORD` 這個名稱從程式消失。
+        - `beginDailyRun` 的 `reused`（用 `findDigest` 判斷）與 `finishDaily` 的「沿用既有摘要」分支刪除：沒有摘要後，claim 之後中斷的 run 停在 `running`，照既有規則由人工處理。
+        - `rebuildProjection` 改從 `services/discovery` 匯入（`scripts/import-copy.ts`、`tests/ops.test.ts`、`tests/d1-real-product.test.ts`）。
+        - `daily_runs.result` 保留 `status`、`local_date`、`source_status`、`source_reason`、`source_details` 的形狀：回滾時 Python 讀 `source_details`（`backend/src/freelance/modules/notifications/store.py:32`），加一個測試斷言這幾個鍵與形狀。
+        - `src/db/d1/guard.ts` 的 `SINGLE_STATEMENT_TABLES` 拿掉 `digest_novelty`；`src/ops/tables.ts` 的 `DERIVED_TABLES` 拿掉它；`scripts/import-copy.ts` 不再重建帳本。
+        - 文件同步：`AGENTS.md`（寄信者一句改成「沒有系統寄信」、novelty key 拿掉）；ADR 2026-10-26 加修訂段（帳本決定被 D22 取代）；盤點附件（`inventory-surface.md`、`inventory-sources.md`）的摘要、寄送、recovery 列去向改成「刪除（D22）」；`allowed-residue.md` 加下面的允許殘留；跑 `python3 docs/plans/2026-10-23-nextjs-vercel-migration/check_inventory.py`。
+      - 檔案：刪除 `web/src/modules/notifications/{digest,delivery}.ts` 與摘要部分的 `outbox.ts`、`web/src/platform/smtp.ts`、`web/src/verify/replay.ts`、`web/scripts/{replay-digest,check-novelty}.ts`、`web/tests/{delivery,novelty}.test.ts`；刪除 `web/src/services/digest.ts`、`web/src/modules/notifications/digest.test.ts`、`web/src/platform/smtp.test.ts`；修改 `web/src/services/{daily,discovery}.ts`（`digestCandidates` 刪除）、`web/src/workflows/daily.ts`、`web/src/modules/notifications/public.ts`（只留 daily-runs）、`web/src/modules/discovery/{rules,public}.ts`（`unseen`、`seenIds` 刪除）、`web/src/db/{schema.ts,d1/guard.ts}`、`web/src/ops/{tables,import}.ts`、`web/.dependency-cruiser.cjs`（刪 verify 層的兩條規則）、`web/scripts/{import-copy.ts,shadow-job.sh}`、`deploy/compose.shadow.yaml`、`web/package.json` 與 `web/pnpm-lock.yaml`（pnpm 11.2.2 移除 `nodemailer`）；測試 `web/tests/{daily,d1-paths,projection,scenarios,ops,d1-real-product,scale,write-units}.test.ts`、`web/src/modules/discovery/discovery.test.ts` 改寫（`projection.test.ts` 用 `createDigest` 驗「已通知壓下」與「新版本重新通知」的兩個案例隨 D22 刪除；`scenarios.test.ts` 不再跑摘要的 op 與 `digest_novelty_and_uncertain_delivery` 情境）；新增 migration `web/drizzle/0004_*.sql`（`DROP TABLE digest_novelty`）。
+      - 消費端：`rg -n "digestCandidates|checkNovelty|noveltyRows|services/digest|createDigest|insertDigest|findDigest|claimDigest|finishDigest|announced|backfillNovelty|digest_novelty|checkLedger|rebuildNovelty|replayDigest|deliver\(|buildMessage|messageSha256|gmailOpener|smtpPassword|nodemailer|openGmail|selectUnseen" web deploy`。
+      - 不能動：歷史 `digest_outbox` 列與它的 trigger；`daily_runs` 的 claim 語意（同一天只跑一次、過期不跑）。
+      - 驗收：消費端搜尋只剩允許殘留，且只在這些路徑：已套用的 migration 與 meta（`web/drizzle/000[0-3]_*.sql`、`web/drizzle/meta/000[0-3]_snapshot.json`，不能改寫）、`web/drizzle/0004_*.sql` 的 DROP、`web/tests/fixtures/{gen_golden.py,golden.json}`（Python 側的情境，步驟 14 處理）；`digest_outbox` 的 schema、trigger 與匯入不在搜尋詞內、照留；`check_inventory.py` exit 0；`pnpm typecheck`、`boundaries`、`build`、`test` 全過；每日執行的測試在沒有摘要下記錄來源結果；mutation：收尾 step 仍呼叫建摘要時測試失敗（型別上已不存在，改成檢查 `daily_runs.result` 沒有 `intent_id`）。
+      - 部署順序（合併後，避開 09:00–10:59）：套 0003（10e1 的投影表，新增型）→ 部署 Vercel、換 VM 映像（after job 不再跑 replay、check-novelty；程式不再碰 `digest_novelty`）並在 VM 上 `systemctl disable --now freelance-shadow-morning.timer`、刪掉它的 unit 檔（08:30 副本只給 replay 用，10f 刪除）→ `scripts/rebuild-projection.ts` → 隔天自然執行確認 → 套 0004（刪除型）。回滾：Vercel promote 回前一版、VM `SHADOW_IMAGE` 改回；0004 已套用時，用 10e2 版本（`b30c4a6`）的 `import-copy` 重載 shadow（會重建帳本表；每次先問 Will）。
+      - 10f 實作狀態（2026-11-03，分支 `10f`，本機完成，未推送、未合併、未部署；合併等 4e4b）：照上面範圍做完，差異如下。
+        - `finishDaily` 保留 catch-all：組 result 或寫用量時出錯，記 `failed`／`daily_processing_failed`，當天不會停在 `running`（10d 取消後沒有復原頁）；收尾 step 仍 `maxRetries = 0`。
+        - `digest_outbox` 從不加租約的單一語句表名單拿掉，任何寫入都要經過守衛；只有匯入（在租約內）寫它的歷史列。
+        - `loadCopy` 的 `keep` 參數、`pythonCopy` 的竄改與 tracking 參數刪除（只給 replay 用）。
+        - VM 的 08:30 晨間副本與 `freelance-shadow-morning.{service,timer}` 刪除；10:30 副本保留 7 天給重載用。
+        - scenario 測試只跳過摘要的步驟（`digest`、`render`、`deliver`），同一情境裡收案與 tracking 的步驟照舊和 Python 逐位元組比對；`digest_outbox` 斷言 TS 沒有寫。
+        - `inventory-surface.md` 改了 104 列去向（88 列延後、16 列刪除），逐列核對後修正 3 列誤判（`mail_ingestion`、`finish 呼叫點`、`running 卡住`）。`inventory-sources.md` 的 novelty、摘要、寄送列在沒有「去向」欄的說明表裡，不改。`allowed-residue.md` 是步驟 14 的殘留清單（搜 `oci-a1`、compose 等字），和 10f 的摘要搜尋無關，不改；10f 的允許殘留以本節驗收列的路徑為準。
+        - 驗證：typecheck、boundaries、build 0；`pnpm test` 35 檔 400 過、7 skip（審查修正後重跑見進度表）；`check_inventory.py` 0 錯誤；消費端搜尋只剩允許殘留與 scenario 名稱；mutation：結果裡重新出現 `intent_id` 時 `daily.test.ts` 紅。
+        - 審查（完成前，`/code-review` medium 10 項＋design-review 9 項，合併分流）：
+          - 改：上面列的各項，加上量測失敗時兩個鍵都寫 null、ops 測試斷言重建列數大於 0、拿掉沒用到的 import。
+          - 記：`novelty_keys`、`observation_fingerprints`、`groupItems` 的排序、`publicItem` 的去留交給步驟 11（見步驟 11 範圍）；`DIGEST_RECIPIENT` 的到期處置（範圍的延後）；只剩測試 helper 在用的 `trackingStatesRead`、`applicationProjectionsRead` 匯出留到步驟 11 一起看。
+          - 駁回：把 golden 的摘要情境現在就從 `gen_golden.py` 拿掉。golden 仍是 Python 正式系統的對照，Python 還在建摘要，步驟 14 再處理。
+    - 10d 受保護的操作頁（**D22 取消**：寄送頁不再需要；隔離信件的復原頁移到步驟 11 之後依需要再做，觸發：第一次有信件被隔離而需要重試）（原被擋於：步驟 11 的 Origin 檢查與 body 上限）：`/ops/recovery`（列出隔離信件與卡住的 `running`；把一封 rejected 標回 `retry_pending`，取代 `bootstrap/recovery.py`）、`/ops/digest`（預覽 MIME 與 sha256，帶相符的 sha256 才寄既有 `pending`，取代 `gmail_smtp_cli`）。憑證只在 Vercel，不複製到本機，所以用頁面不用本機 script（盤點 §4 已定）。驗收：`retry_mail` 的 Python 案例 TS 版、sha256 不符拒寄、跨來源 Origin 被擋。mutation：拿掉 sha256 比對，測試要失敗。
 
-- [ ] **11. UI、API、契約與離線 demo**（被擋於：步驟 4、D10；可以和步驟 6–10 並行）
-  - 錯誤模型（2026-10-24 設計審查）：route handler 與 server action 依 `Conflict`／`InvalidAction` 等錯誤類別（`instanceof`）對應 HTTP 狀態，不讀 `PyError.pyType` 字串；字串分類只服務 shadow 期的 Python 對照測試，D6 後移除（見步驟 14）。
+- [x] **11. 網頁前端第一版**（D22 改寫，2026-11-03；被擋於：10e2；10f 可並行；合併等 4e4b）
+  - 2026-11-03 前的原範圍（42 個 operation、工作台、離線 demo）由 D22 縮減，未做的部分列在「範圍」的延後。
+  - 錯誤模型：route handler 依錯誤類別對應 HTTP 狀態：`Conflict`（`instanceof`，先判斷，因為它也是 ValueError）→ 409；`NotFound`（新的 `PyError` 子類，`pyType` 仍是 `KeyError`，golden 不變）→ 404；`isValueError`（`platform/errors.ts` 的類別階層，含 `InvalidAction` 與 `preferences()` 的 `ValueError`）→ 400；其他 → 500，頁面寫「結果未知，請重新載入確認是否已儲存」（D1 走 HTTP，逾時的 batch 可能已寫入；舊 Python 回 503 同義）並 `console.error`。驗證只在 `preferences()` 一處：route 只做語法轉換（字串轉整數、空字串轉 null、checkbox 轉 list），不檢查範圍；`preferences()` 不改丟 `InvalidAction`，因為 golden 比對無效設定的錯誤類型 `ValueError`。
   - 範圍：
-    - 42 個 operation 依 D10 改成 route handler 或 server action，47 個前端呼叫點改成直接呼叫。
-    - 移除 proxy 白名單。
-    - 補上 Origin 檢查與 body 上限；回應標頭沿用 `no-store`、`nosniff`；錯誤碼對應沿用現有 API（`inventory-surface.md` §2）。
-    - `/digest` 預覽使用步驟 10 的 render，這一項要排在步驟 10 之後。
-    - 頁面沿用 `frontend/` 的元件。
-    - 歷史核准失效保護依 D8。
-    - 離線 demo 模式：PGlite 加 network guard，不讀任何 env。
-    - 讀取路徑瘦身（D13）：由步驟 10e 的共用投影（D16）完成，UI 直接讀它；本步只做 UI 的 SQL 篩選分頁與回饋讀取範圍。D13 的月用量驗收仍在本步量。
-  - 消費端：`inventory-surface.md` §3 的 47 個呼叫點；`rg -n "openapi-fetch|api\.d\.ts|contracts/" frontend scripts`；`frontend/tests/{smoke,manual-application-load,workbench}.mjs`。
-  - 驗收：
-    - 三支前端測試的等價版在 preview 上通過。
-    - stale revision 被拒絕的測試通過。
-    - 斷網且沒有任何 env 時，demo 的 e2e 通過。
-    - mutation：
-      - 移除 revision 檢查，測試要失敗。
-      - 在 demo 路徑加一個 `fetch`，network guard 要讓測試失敗。
-    - D13：以正式資料量級量測，一次 UI 清單請求與一次分組回饋各自從 Neon 讀取的位元組，換算「每天 20 次回饋＋20 次清單＋1 次摘要」的月用量，低於 1 GB；token 與群組結果和參考實作一致（10e1 的測試比對兩種算法；D18 後每組只有一筆）。
-  - 完成後的狀態：preview 讀的是 shadow DB。
+    - 頁面：職缺清單（`listPage`，每頁 50 筆，候選在前，顯示評估狀態、理由、推薦分與新鮮度）、單筆詳情（`group`：職缺內容、評估、內容版本差異、display basis）、回饋（想接／略過／中立，表單帶 token，舊 token 回 409）、篩選設定（`replaceSettings`，帶 revision，舊 revision 回 409）、來源狀態。
+    - 切換前唯讀（D23）：回饋與設定的寫入由 env 開關控制（`WEB_WRITES=on` 才開），切換前 production 與 preview 都不設，頁面的按鈕停用並標示「切換後開放」；寫入 route 在開關關閉時一律回 403，不靠前端隱藏。切換（步驟 13）時打開。理由：切換時正式 D1 從 Python 資料重載，shadow 期的寫入會消失。
+    - 存取：只有 Will 看得到。Vercel Authentication（All Deployments，spike 1a 已驗）加 route 層的守門；回應 `no-store`、`nosniff`。
+    - 讀寫都經 10e 的投影與寫入單元；UI 的 409（租約等不到或資料已更新）顯示「請稍後再試／請重新載入」（4e2b 交接 (3)）。讀取重試與 409 只寫 `console.warn`（Vercel runtime log，Hobby 留約 1 小時）；觸發：Will 回報一週內遇到兩次以上 409 或「請稍後再試」時，改把頁面請求的計數寫進 DB。
+    - 不用 `frontend/` 的 Python API client；元件可沿用 `frontend/` 的樣式。
+  - 設計（2026-11-03 開工時寫，開工設計審查 1 輪 13 項已處理，見下方審查紀錄）：
+    - 頁面全是 server component，沒有 `"use client"`；每頁 `export const dynamic = "force-dynamic"`（`no-store` 標頭擋不住 build 時預先渲染），`pnpm build` 的路由表要全部是動態（ƒ）。讀取在 server 端經 services 層的頁面 loader，寫入用一般 HTML `<form method="post">` 送到 route handler：成功回 303 轉回原頁並帶固定代碼 `?notice=saved|restored|skipped|settings`（server 端對應成文字，不收自由文字），失敗回對應狀態碼（400／403／404／409／413／415／500）的一頁簡短 HTML（訊息加返回連結）。不用 server action：它的 Origin 檢查與 body 上限是 Next 內建、在 Vitest 裡呼叫不到，計畫要求這兩項在 route 層測得到；route handler 拿到的是標準 `Request`，守門可以直接測。
+    - 路由：`/`（清單，`?view=candidates|saved|skipped|all&page=N`，預設 candidates，每頁 50 筆，多讀 1 筆判斷有沒有下一頁，不另查總數）、`/jobs/[id]`（詳情，不存在回 404）、`POST /jobs/[id]/feedback`、`/settings`（表單）、`POST /settings/save`、`/sources`（原首頁搬來，加最近一次 `daily_runs` 的狀態與各來源明細）。原 `web/src/app/page.tsx` 改成清單頁。
+    - 檢視篩選：`rankedRead` 加一個可選的篩選，排序不變、分頁照舊：candidates（候選）、saved（`feedback = 'interested'`）、skipped（`feedback = 'skipped'` 或 `review_status = 'skipped'`）、all。必要條件：收藏之後要找得回來、略過的要能恢復（回饋設回 neutral 會把 `review_status` 改回 draft，`legacy/records.ts`），舊 UI 預設只看候選；成本是同一個查詢多一個 where。
+    - 守門 `web/src/app/_lib/guard.ts`（app 的私有目錄，只有 route 用；不另開 `src/web`），每個寫入 route 先過：(1) `WEB_WRITES` 不是 `on` → 403；(2) `Origin` 缺少、`null` 或 host 不等於請求的 host（`x-forwarded-host`，沒有時 `host`；和 Next server action 的比對方式相同）→ 403；(3) Content-Type 不是 `application/x-www-form-urlencoded` → 415；(4) body 超過 16 KiB → 413，`Content-Length` 先擋，沒有時邊讀邊數。轉回的路徑只接受本站路徑（`safePath`）。
+    - DTO：services 層的頁面 loader（`web/src/services/pages.ts`）直接回有型別的 `JobView`／`ListPage`／`SettingsView`／`SourcesView`，只取畫面要的欄位；不經 `publicItem`（它守的是 JSON API 不送出 proposal／CRM 資料，頁面只輸出渲染好的 HTML，`JobView` 本身就是白名單）。`publicItem` 只剩 golden 在用，隨 golden 退役（步驟 14）刪除；`novelty_keys`、`observation_fingerprints` 同。`group()` 已是群組，詳情不再套 `asGroup`。回饋表單只帶一個 `token` 隱藏欄位（D18 A3 後一組一筆），route 組成 `{id: token}` 再呼叫 `feedback`，服務簽名不變。client component（目前只有 Next 規定的 `app/error.tsx`）不得匯入 services、db、modules、platform 或讀 env，由 `tests/structure.test.ts` 檢查（取代原訂的 `server-only` 套件，不加依賴）。
+    - 可測的切法：頁面是 loader 加同步的呈現元件；route handler 是 `handleX(request, deps)`（`deps` 是 db、now、寫入開關），export 的 `POST` 只接線 `getDb()`、`PyDateTime.now()`、`writesOn()`。測試在替身 D1 上呼叫 loader 與 handler，呈現元件用 `react-dom/server` 的 `renderToStaticMarkup` 檢查按鈕停用與跳脫。
+    - 舊實作的去向（`frontend/src/features/discovery`、`preferences`、`sources`，`backend/src/freelance/bootstrap/http.py` 的 `LocalBoundary`）：
 
-- [ ] **12. 反向收斂腳本與切換演練**（被擋於：步驟 10、11、D6）
+      | 舊行為 | 去向 |
+      |---|---|
+      | 待看／收藏／已略過／全部四個檢視（用戶端篩選全部資料） | 改寫：同四個檢視，SQL 篩選加分頁，預設待看 |
+      | 文字搜尋、平台、合作型態篩選 | 延後：分頁後不能在用戶端篩；觸發：Will 要求 |
+      | 概況數字（待看數、收藏數、工時上限、來源成功數） | 刪除（第一版）：要另外計數查詢；工時上限在設定頁、來源狀態在 `/sources` |
+      | 側欄的每日摘要、Email 結果、收案與 Email 設定 | 刪除：D22 沒有摘要與寄信 |
+      | 側欄的最近一次執行狀態（running 時提示需核對是否中斷） | 保留，搬到 `/sources`：中斷的 run 照 `AGENTS.md` 只能人工處理，要看得到 |
+      | 來源區塊的各來源 `latest_daily` 明細 | 保留，搬到 `/sources`（讀最近一次 `daily_runs.result` 的 `source_details`） |
+      | 投案紀錄、提案草稿連結 | 刪除：工作台延後（D23） |
+      | 卡片：平台、條件標籤、職稱、公司、型態、描述、報酬、工時、分類、收藏星號 | 保留，加推薦分與新鮮度 |
+      | 詳情：事實欄位、匹配理由、工作內容、內容差異、display basis、原始連結（只允許 https）、待確認資訊、收藏與略過切換 | 保留 |
+      | 篩選設定表單 | 保留，改成 `/settings` 頁 |
+      | 409 時自動重新載入 | 改寫：409 頁提供重新載入連結 |
+      | demo 模式標示 | 延後（demo 延後） |
+      | 清單與詳情並排（點卡片切換右側詳情） | 改寫：卡片連到 `/jobs/[id]`；server component 沒有用戶端選取狀態 |
+      | 讀取失敗時的錯誤列與重新載入按鈕 | 改寫：`app/error.tsx` |
+      | `LocalBoundary` Origin 白名單（127.0.0.1／localhost:3327） | 改寫：Origin 等於請求的 host |
+      | `LocalBoundary` Content-Type 只收 JSON（415） | 改寫：只收 urlencoded 表單（415）；表單是跨站可送的格式，所以 CSRF 防線是 Origin 檢查加 Vercel Authentication |
+      | `LocalBoundary` Host 白名單 | 刪除：它擋的是 loopback 上的 DNS rebinding，Vercel 上的 host 由平台路由 |
+      | `LocalBoundary` body 64 KiB、5 秒讀取逾時、空 body 413、body 須為 JSON 物件 | 改寫：16 KiB 上限（成本低、不變量要求）；逾時由函式的執行上限涵蓋；空表單由欄位解析回 400；不是 JSON |
+      | 未預期錯誤 503「請重新載入確認修改結果」 | 改寫：500，同義訊息 |
+    - 開工設計審查（1 輪，fresh subagent，13 項）：改 11（漏列 `LocalBoundary`、500 訊息、設定驗證只留一處、`/sources` 加執行狀態與來源明細、`force-dynamic`、範圍與不變量的過時句子、DTO 移到 services 不經 `publicItem`、表單只帶 token、log 觸發改成可觀察、`src/web` 改放 app 私有目錄、notice 用代碼、加回待看檢視）；記 1（D13：設定儲存與詳情頁的讀寫列數在 preview 量，見驗收）；駁回 1（守門的邊讀邊數和 `platform/http.ts` 的 `getCapped` 合併：`getCapped` 超過上限時截斷並回傳部分內容，守門必須拒絕，語意不同）。
+    - 實作狀態（2026-11-03，分支 `11`，程式完成待 preview 驗收）：守門 `web/src/app/_lib/guard.ts`、寫入 `_lib/writes.ts`、呈現 `_lib/views.tsx`、loader `web/src/services/pages.ts`、頁面 `app/page.tsx`、`jobs/[id]`、`settings`、`sources`；`rankedRead`／`listPage` 加 `view`（預設 `all`，既有呼叫端不變）；`NotFound`；`latestDailyRun`。按鈕值是 `interested`／`unsave`／`skipped`／`restore`，route 對應成回饋值與提示代碼。設定的範圍檢查只在 `preferences()`：route 先呼叫它，丟出的錯誤一律 400；其他 ValueError（例如損壞的資料列）是 500「結果未知」。驗證：新 `tests/web-guard.test.ts` 8 例、`tests/web-pages.test.tsx` 20 例；mutation 6 項全紅（拿掉 revision 檢查、拿掉 Origin 檢查、寫入開關關閉仍寫入、收藏檢視不篩選、轉回路徑不檢查、錯誤對應退回 `isValueError`）。`pnpm typecheck`、`boundaries`、`build`（路由全是 ƒ，只有 `/_not-found` 是靜態）通過，`pnpm test` 全套見進度表。
+    - 驗收（2026-11-03 21:1x）：draft PR #7（base `10f`）CI 全綠（web、d1、backend、gate）。preview `freelance-agent-q8ulp3jjm`（`vercel deploy`，target preview）未登入 `curl` 的 `/`、`/sources`、`/settings`、`/jobs/x` 與 `POST /settings/save` 都回 302，轉到 `https://vercel.com/sso-api`（Vercel Authentication）。2026-11-03 21:3x Will 授權後，`CLOUDFLARE_ACCOUNT_ID`、`D1_DATABASE_ID`、`D1_API_TOKEN` 三個 production 變數的 target 加上 preview（Vercel API PATCH，沒有讀出值）。preview `rc3aitucd` 登入後頁面顯示 `app/error.tsx`，log：`D1 rejected: 7500 no such table: discovery_items`：shadow D1 還沒套 0003／0004，照 10f 的部署順序要在 4e4b 驗收過、Will 授權部署時才套（0004 刪掉 `digest_novelty`，明早 4e4 驗收跑的 production 版本還在用這張表）。所以 preview 的實際瀏覽與 D13 頁面量測等部署那一步一起做；頁面每次請求寫一行 `page usage …`（`web/src/app/_lib/usage.ts`：D1 請求數、讀寫列數、讀取重試、租約等待），量測讀這一行。
+    - 提前部署（2026-11-03 22:0x–22:2x，Will：「現在就做」，取消「合併等 4e4b」，明早的 4e4 驗收改驗這一版）：PR #4–#7 依序以 merge commit 合進 `dev`（`d25d59d`）；VM `/opt/freelance-shadow` checkout `d25d59d`、建映像 `freelance-agent-shadow:d25d59d`；用新映像以一次性腳本只套到 0003（`migrations applied: 4`，`digest_novelty`、`discovery_items`、`discovery_versions` 都在）；`vercel deploy --prod`（`q4mgo3hk2`，alias `freelance-agent-sigma.vercel.app`）；`shadow-compose.env` 的 `SHADOW_IMAGE` 改成 `d25d59d`（備份 `shadow-compose.env.pre-d25d59d`）；`freelance-shadow-morning.timer` disable 並刪掉兩個 unit 檔，after 的 unit 和 repo 相同；`rebuild-projection.ts`：2,881 筆 items、14 個 versions、`stale: 0`，寫 5,798 列，`projection ok`。待做：明早 09:xx 自然執行後查驗收（同進度表第 4e 列），通過後套 0004。回滾：Vercel promote `fpy1yk482`、`SHADOW_IMAGE` 改回 `6c33182`、裝回 morning 的 unit（`6c33182` 的 `deploy/systemd/`）；0003 是新增型不必撤。
+    - 正式網址實際瀏覽（Will 的 Vercel 登入，Chrome）：清單、詳情、全部第 2 頁、收藏、設定、來源狀態都正常顯示 shadow 的真實資料；寫入按鈕停用並標示切換後開放。發現：詳情的地點依據把整個國家陣列原樣印出（舊 UI 也這樣），改成前 12 項加總數。
+    - D13 頁面量測（production iad1，`page usage` log，各一次）：待看第 1 頁 2 個請求、讀 20,687 列、364 ms；全部第 1 頁 2 個請求、17,956 列、404 ms；收藏 2 個請求、11,580 列；詳情 1 個請求、12 列、368 ms；設定 1 個請求、1 列；來源狀態 2 個請求、30 列。待看與全部的比值 1.15，低於 1.5 的觸發，WHERE 不改。設定儲存在寫入開關關閉時量不到，沿用 10e1 在真 D1 的量測（讀全表、寫 2,456 列），切換打開寫入後第一次儲存時從 log 補量。推估：每天 20 頁待看約 41 萬列，D1 每天 500 萬列的 8%（推論）。
+    - 完成前 `/code-review`（medium，1 輪，10 項）：改 9（檢視標籤、分頁與表格沒有樣式；取消收藏顯示成「已恢復待看」；`x-forwarded-host` 多值；原始連結改用紀錄本身的 URL 並補回各版本的來源連結；`partial` 標籤；400 的判斷太寬，資料損壞會被當成輸入錯誤；`Object.hasOwn`；`rankedRead` 註解錯位；`next.config` 的 `no-store` 對頁面無效，只留 `nosniff`）；記 1（待看檢視的讀取量，併入上面的 D13 量測）。
+    - 完成前設計審查（1 輪，fresh subagent，7 項）：改 2（設定驗證改丟 `InvalidSettings`：`pyType` 仍是 `ValueError`，golden 不變，route 依類別回 400，不再預先呼叫一次 `preferences()`；補 `app/error.tsx`：讀取失敗時顯示訊息與重新載入，並用結構測試守住 client component 不匯入 server 程式）；記 5，都在步驟 14 處理：(1) `asGroup`、`memberVersions`、`members`／`member_ids` 與 `{id: token}` 的回饋簽名，隨 golden 退役改成單一 token 的 `feedback(db, id, token, value)`，頁面不經 `asGroup`；(2) `groupItems` 的排序（原為 `insertDigest`，已刪）與只剩測試在用的 `trackingStatesRead`、`applicationProjectionsRead` 匯出，隨 golden 退役刪除或改成測試 helper；(3) `globals.css` 從 `frontend/` 整份搬來，含延後或刪除功能的 class，刪 `frontend/` 時一起清；(4) `WEB_WRITES` 與守門第 (1) 步在 D6 窗口結束後移除（比照 `DIGEST_RECIPIENT`）；(5) 清單與詳情由舊 UI 的並排改成各自一頁（server component 不留用戶端選取狀態），去向表補一列。
+
+  - 消費端：舊首頁的連結與書籤（`/` 改成清單、來源狀態移到 `/sources`）；`rg -l '"use client"' web/src` 的檔案都沒有匯入 `@/services/`（只有 server 端呼叫讀寫）；`frontend/` 是 Python 的前端，不改。
+  - 驗收：
+    - 頁面的 server 端測試（Vitest，替身 D1）：清單分頁、詳情、寫入開關關閉時回饋與設定回 403、開關打開時回饋成功與舊 token 409、設定成功與舊 revision 409、跨來源 Origin 被擋、超過 body 上限被擋。
+    - preview 上未登入 `curl -sI <preview url>/` 與 `/sources` 回 401 或 302（Vercel Authentication，在正式專案的 preview 上驗，不靠 spike 1a）。
+    - 不做瀏覽器 e2e（CI 沒有 Playwright job；第一版的頁面邏輯由 server 端測試涵蓋；觸發：前端有用戶端互動邏輯時加 CI e2e job）。
+    - mutation：移除 revision 檢查、移除 Origin 檢查、寫入開關關閉時仍寫入，測試各自失敗。
+    - D13：設定儲存（讀全部紀錄、重寫全部投影的設定欄位）、詳情頁，以及待看檢視與全部檢視各一頁（待看把候選條件放進 WHERE，兩個相關子查詢每列多算一次，`/code-review` 指出；讀取列數超過全部檢視的 1.5 倍時改成外層查詢篩選）的請求數與讀寫列數，在 preview 上各量一次寫進本段（`daily_runs` 不記頁面請求，用 D1 的 `meta` 讀寫列數）。10e2 已在真 D1 量到（一頁 15,252 列、回饋約 30 列；每天 20 頁＋20 次回饋＋1 次 D18 量測約 32 萬列，是讀取額度的 6.4%；推論；收案的讀取另計，切換後第一週由 `daily_runs.result` 的用量確認），本步只在 preview 上確認頁面的請求數與 10e2 量測相同。
+  - 需要人做的事：preview 部署不需授權；部署到正式專案要授權。
+  - 完成後的狀態：preview 與正式網址讀 shadow D1（切換前）。
+
+- [x] **12. 反向收斂腳本與切換演練**（被擋於：10f、步驟 11、D6）
   - 範圍：
     - 收斂腳本 v1 定版，加上切換用的計數與指紋報告。
-    - 反向腳本 Postgres → SQLite 做全表收斂：以主鍵 upsert，涵蓋切換後的新增列與更新列，例如 `opportunity_tracking.state`、`digest_outbox.status`、`daily_runs`、`mail_sync_state.cursor`、`opportunities.item`、revision。有不可變 trigger 的表只追加。只走 `TABLES`，`DERIVED_TABLES`（`digest_novelty`）不回寫（Python 沒有也不讀）；回滾後再切換時由 converge 重建帳本。
+    - 反向腳本 D1 → SQLite 做全表收斂：停用 cron 後把 D1 的 `TABLES` 匯出成本機 SQLite，再以主鍵 upsert 回寫正式副本，涵蓋切換後的新增列與更新列，例如 `opportunity_tracking.state`、`daily_runs`、`mail_sync_state.cursor`、`opportunities.item`、revision。不可變欄位與允許的狀態轉換由 SQLite 的 trigger 把關。只走 `TABLES`，`DERIVED_TABLES`（10e 的投影）不回寫（Python 沒有也不讀）；回滾後再切換時由 `import-copy` 重建。D1 專屬表（`write_attempts`、`guard`、`writer_lease`）不回寫。
     - 在副本上演練完整切換與回滾各 2 次。
+  - 設計（2026-11-03 開工時寫，開工設計審查已處理）：
+    - 入口 `web/scripts/write-back.ts --sqlite <切換前備份的複本> --report <file>`，邏輯在 `web/src/ops/write-back.ts`。目標檔必須是操作者另外複製的檔案，不是 VM 上的正式 DB（腳本不知道哪個是正式的；程序要求先複製，步驟 13 回滾第 3 小步再換到正式路徑）。
+    - 讀 D1：持有寫入租約讀完 `TABLES` 全部的列（`d1RowsQuery`，整數以 text 讀回）。租約只擋有租約的寫入單元，不擋單句寫入（`guard.ts` 的 `SINGLE_STATEMENT_TABLES`：`daily_runs`、`source_health`、`mail_ingestion`、`mail_sync_state`），所以寫完後再讀一次 D1，任何一張表和第一次不同就整個回滾、要求停掉寫入後重跑；程序上 cron 已停、`WEB_WRITES` 已拿掉、當天的 run 不是 `running`（步驟 13 回滾第 1 小步）。
+    - recipient：D1 上 `daily_runs` 的 recipient 必須是備份裡已有的值，否則拒絕（Python 以 `(local_date, recipient)` 判斷當天跑過沒）。
+    - 執行位置：VM，用 shadow 映像；VM 上已有帳號範圍的 D1 token（`/etc/freelance-agent/shadow-d1.env`），切換後只換 `D1_DATABASE_ID`；正式資料與憑證都不離開 VM。
+    - 比對：每張表先比欄位（名稱與型別，SQLite `pragma table_info` 對 D1），不同就拒絕。依主鍵分三類：只在 D1（新增）、兩邊都有但不同（更新）、只在 SQLite（D1 端被刪）。TS 不刪 `TABLES` 的列（`rg -n 'delete' web/src` 只有投影、`write_attempts`），所以第三類一出現就拒絕、不寫任何東西。
+    - 寫回：一個 SQLite 交易，新增用 `INSERT`、更新只 `UPDATE` 有差異的欄位（依主鍵）。不可變的表（`digest_outbox` 的身分與 snapshot、`proposal_draft_revisions`、`submission_intents`、`submission_events`）由 SQLite 的 trigger 自己擋，trigger 拒絕時整個交易回滾、腳本非 0 結束；不另寫一份「只追加」的清單。`foreign_keys` 開啟，寫完跑 `foreign_key_check` 與 `integrity_check`。
+    - 收斂：寫完後兩邊每張表的列數與指紋（`fingerprint`，和 `import-copy` 同一個函式）都要相同，否則非 0 結束；重跑時沒有差異，報告的新增、更新都是 0，指紋不變。
+    - 報告：每張表的新增數、更新數（含被更新的欄位名稱與次數）、列數、兩邊的 sha256；不含值（值是個人資料）。
+    - 不寫回：`DERIVED_TABLES`、D1 專屬表；`__drizzle_migrations`。
+    - 收斂腳本 v1（`import-copy`）已有每表計數與 sha256 的報告（4e3），步驟 13 第 4 小步用它；本步只補演練，不改它。
+    - 驗收的 Python 部分：用切換前正在跑的 backend 映像（步驟 13 記下的 tag；現在是 VM 上的 `freelance-agent-backend` 現行版本），`--network none`、唯讀掛載寫回的副本的複本，讀 `list`／`preferences`／`sources`，再離線走一次 `claim_daily_run` 與 mail cursor 的讀取（不連外、不寄信）。`scripts/test_workbench_upgrade.py` 不沿用：它驗的是工作台 schema 升級，版本也不是回滾會啟動的那版。
+    - 開工設計審查（1 輪，fresh subagent，9 項，blocking 3）：改 8（Python 讀寫相容的不變量與用切換前映像的驗收；演練改成固定注入的變更、驗收看報告與注入一致；單句寫入不受租約管，寫完重讀 D1；投影一致的驗收改成筆數、狀態計數與 revision；`test_workbench_upgrade.py` 不沿用；步驟 13 回滾補「run 不在跑」與換檔、寫明在 VM 上執行；步驟 14 的 Postgres 句子刪除並加結構凍結的不變量；範圍「只追加」改成 trigger 把關）；recipient 檢查也改（nit，成本低）。實作狀態：`web/src/ops/write-back.ts`、`web/scripts/write-back.ts`，`tests/ops.test.ts` 6 例，mutation 4 項全紅（漏更新、不檢查只在副本的列、不重讀 D1、不檢查 recipient）。
+  - 演練（每次相同，跑 2 次）：在 VM 上用正式 DB 的一致副本，`import-copy` 載入一個 test D1（名稱 `freelance-agent-*-test`）→ 用固定的一組變更腳本在 D1 上做：一筆新的收案（替身來源，不連外）、一筆回饋、一次設定儲存、一列 `daily_runs`、推進一次 mail cursor → 複製副本、`write-back.ts` → 重跑一次（新增與更新都是 0）→ Python 檢查。
   - 驗收：
-    - 2 次演練的指紋報告完全相同。
-    - 回寫後的 SQLite 副本通過兩項檢查：
-      - `scripts/test_workbench_upgrade.py --database <回寫副本> --previous-source <d994cd2 checkout>`。
-      - 用切換前的 Python image 讀取的投影，與 Postgres 端一致（`scripts/verify_cutover.py` 或新增的投影比對）。
-    - mutation：反向腳本漏掉 `digest_outbox.status` 這類更新欄位，驗收要失敗。
+    - 每次演練的報告裡，新增與更新的表與數量等於注入的變更（`opportunities`、`source_receipts`、`opportunity_tracking.state`、`tracking_events`、`discovery_settings`、`daily_runs`、`mail_sync_state`），收斂（寫回後指紋相同，重跑 0 變更）；兩次演練的報告相同。
+    - 寫回的副本：`verify_cutover.py` 的 `fingerprint`（`integrity_check`、`foreign_key_check`）通過；切換前的 Python 映像讀取不出錯，opportunities 筆數、各回饋狀態的計數、設定 revision 與 D1 相同，`claim_daily_run` 對寫回的那天回「已跑過」，mail cursor 讀得出注入的值。
+    - mutation：反向腳本漏掉更新欄位、不檢查只在副本的列、寫完不重讀 D1、不檢查 recipient，測試各自失敗（`tests/ops.test.ts`）。
+  - 演練結果（2026-11-03 22:4x–23:1x，Will 授權讀正式副本、選「臨時建一個 test D1，演練完刪」）：
+    - 環境：VM，正式副本 `copies/2026-11-03-1030.sqlite3`；臨時 D1 `freelance-agent-rehearsal-test`（ENAM）；分支 `12` `26cd02a` 以 `git archive` 另建的映像 `freelance-agent-shadow:rehearsal-26cd02a`（不動 shadow 的 checkout 與映像）；Python 是 VM 上正在跑的 `freelance-agent-backend:d994cd2-jb518`，`--network none`。腳本在附件 `rehearsal/`（`rehearse.sh`、`inject.mts`、`check.py`）。
+    - 兩輪都 exit 0：`import ok`；注入 1 筆收案、1 筆回饋、設定 revision 1、`daily_runs` 2026-11-30、1 個 mail cursor；寫回的新增與更新正好是注入的變更：`opportunities` +1、`source_health` ~1（`checked_at`）、`daily_runs` +1、`opportunity_tracking` +1、`tracking_events` +1、`discovery_settings` +1（副本原本沒有設定列）、`mail_sync_state` ~1（`state`）；`source_receipts` 0（替身收案不帶 receipt）。重跑寫回兩輪都是 0 變更。Python 檢查全部 true：筆數 2,882、回饋計數、設定 revision、新職缺在 `list()` 裡、`claim_daily_run` 回「已跑過」、mail cursor、Python 自己再寫一筆回饋成功。
+    - 兩輪報告除了 `source_health` 的指紋完全相同：`checked_at` 由資料庫時鐘寫入（`utcNowText`，和 Python 相同），每次都不同，是預期的差異；驗收「兩次報告相同」照此解讀。
+    - 清理：臨時 D1 已刪（`cf d1 list` 只剩 shadow、ci-test、spike-1f），VM 上兩份寫回的副本與 log、演練映像、`/tmp` 的腳本已刪；`/var/lib/freelance-shadow/rehearsal/` 只留不含值的報告（import、expected、wb）。
+  - 完成前 `/code-review`（medium，1 輪，10 項）：改 7（演練檢查的 NULL 回饋鍵；`rehearse.sh` 用 D1 API 確認目標名稱是 `freelance-agent-*-test` 才繼續，取代只比 shadow ID；Python 映像改讀 worker 正在跑的；D1 整數格先驗格式再轉 BigInt；拿掉永遠為 true 的 `ok`；D1 欄位一個請求、資料列依批次上限合併請求；測試的重複 import）；駁回 3（`digest_outbox` 的狀態跳躍：`rg -n 'digest_outbox' web/src` 只剩 `guard.ts` 的註解，D22 後 TS 不寫它；其他表的 recipient：`mail_sync_state` 的 recipient 是 Resend 收信信箱（`collection/mail/sync.ts` 的 `syncMail` 參數），不是 `DIGEST_RECIPIENT`；逐列 prepare：一次性操作，演練時更新不到 10 列）。名稱檢查在 VM 上單獨驗過（只 GET）：shadow 拒絕、不存在的 ID 拒絕、ci-test 放行；改過的 `rehearse.sh` 沒有再跑一輪完整演練（要再建一個臨時 D1），寫回程式的改動由 `tests/ops.test.ts` 7 例與 mutation 5 項（加「不驗整數」）證明。
+  - CI（PR #8，2026-11-03 23:2x）：web、backend 綠；`d1` job 紅，4 個測試在第一次寫入就收到 `D1 daily_limit: 7500 Your account has exceeded D1's free tier daily row write limit`。帳號當天（UTC 11-03）的 10 萬列寫入額度用完：兩輪演練各匯入一次正式副本、`rebuild-projection` 5,798 列、10e2 的量測與 CI 共用同一帳號。程式不是原因（本機全套 439 過）。PR #8 在看到結果前就合併進 `dev`（`8c7bcfd`，流程錯誤：把等 CI 和合併寫在同一個指令裡）；處置：UTC 換日（台灣 08:00）後重跑 `d1` job，紅了就 revert。結果（2026-11-04 19:1x 重跑，run `41662489805` attempt 2）：web、backend、d1、gate 四個 job 全綠，不 revert。教訓：在正式帳號上做會大量寫入的演練前，先估算當天剩餘的 D1 寫入額度（全帳號共用，shadow 與 CI 同一池）。
   - 需要人做的事：授權讀正式 DB 副本。
 
-- [ ] **13. 正式切換（deploy，必須連著做）**（被擋於：步驟 12、D6、D9；Will 明確授權）
-  - 前提：步驟 11 的 D13 驗收已過（Neon 免費方案超量會暫停 compute，每日摘要也會停）。
-  - 前置決定（步驟 12 結束前交給 Will）：prod branch 是否分出 runtime 角色——migration 用擁有者角色，app 連線角色只拿 DML，並對 `proposal_draft_revisions`、`submission_events` `REVOKE UPDATE, DELETE, TRUNCATE`；trigger 保留當第二道防線。不分的話，任何拿到 app 連線字串的人都能 `DISABLE TRIGGER`。
+- [x] **13. 正式切換（deploy，必須連著做）**（被擋於：步驟 12、D6、4e4b；Will 明確授權；D22 後不再被 D9 擋；D23：步驟 11 完成後盡快做）
+  - 前提：D13 讀取預算已量（10e2）（D1 免費方案超過每日額度時，到 UTC 換日前的查詢都會失敗，收案與網頁也會停；2026-10-26 量到寫入額度用完時的錯誤）。
+  - D1 沒有資料庫角色（4e 起取代原本「分 runtime 角色、`REVOKE`」的前置決定）：拿到 `D1_API_TOKEN` 的人能改 schema 或刪 trigger（token 範圍是整個帳號的 D1 讀寫，Will 2026-10-26 接受）。不可改的表靠 SQLite trigger 加 client 的租約守衛，`check-storage-triggers` 每次執行檢查 trigger 還在；token 外洩時的處置是撤銷重建。
   - 範圍：
     1. 在 Vercel 專案 Disable Cron Jobs，確認當天 TS 的 shadow run 已結束。
-    2. 確認 VM 當天的 `daily_runs` 已是 complete 或 failed，且 `digest_outbox` 沒有 pending、attempted 或 unknown（pending 要先在 VM 上寄出或人工結案，因為預覽 sha256 不跨語言沿用）。
+    2. 確認 VM 當天的 `daily_runs` 已是 complete 或 failed（D22 後 Python 的摘要都停在 `pending`，照搬保留，不寄出）。
     3. 停 VM 的 API／worker／Web，用 `docker compose ps` 確認沒有 writer。
-    4. 做一致備份；先在 Neon 的 prod branch 跑 Drizzle migration 到最新版本，再跑收斂腳本與指紋報告。
-    5. 改 production env：`DATABASE_URL` 指向 prod branch；Will 存入寄送憑證（D9 的 Gmail SMTP）後回 `done`；寄送開關打開。`RESEND_API_KEY`、`RESEND_INBOX` 在 shadow 期已存入（D14），沿用；shadow 期超過 6 週或懷疑外洩時先換一把新 key。然後重新部署，並 Enable Cron Jobs。
+    4. 做一致備份；建正式 D1 資料庫，用 `import-copy` 載入備份（內含 migration），產出每表計數與 sha256 報告；不記 Time Travel bookmark（Will 2026-10-26）。
+    5. 改 production env：`D1_DATABASE_ID` 指向正式 D1 資料庫、設 `WEB_WRITES=on`（D23）；不加寄送憑證（D22）。`RESEND_API_KEY`、`RESEND_INBOX` 在 shadow 期已存入（D14），沿用；shadow 期超過 6 週或懷疑外洩時先換一把新 key。然後重新部署，並 Enable Cron Jobs。
     6. 驗下一次自然排程；Hobby 會在 09:00–09:59 之間觸發。
-    7. shadow branch 保留到 D6 窗口結束。
-  - 回滾（D6 窗口內）：
-    1. Disable Cron Jobs。
-    2. 跑反向腳本。
-    3. 用切換前的 image 與 env 重啟 VM 的 Compose（`docs/compose.md:60`）。
-    4. 不用 Instant Rollback，因為它會恢復舊的 cron 定義。
+    7. shadow D1 資料庫保留到 D6 窗口結束。
+  - 回滾（D6 窗口內；**2026-11-15 起作廢**：D6 提前結束，步驟 14 已刪 `write-back.ts`、`backend/`、`docs/compose.md`，下面的程序只是紀錄）：
+    1. Disable Cron Jobs；拿掉 `WEB_WRITES` 並重新部署，確認網頁寫入回 403 後才往下做（D23：反向腳本之後的網頁寫入會留在 D1、回不到 SQLite）。確認當天 TS 的 run 不是 `running`（`daily_runs`；停用 cron 不會中止已在跑的 workflow，單句寫入不受租約管）。
+    2. 在 VM 上複製切換前的備份，對複本跑反向腳本（`write-back.ts`，用 shadow 映像與 VM 上已有的 D1 token，`D1_DATABASE_ID` 指向正式 D1；資料與憑證都不離開 VM），重跑到新增與更新都是 0。
+    3. 停著 Compose，把正式 SQLite 檔改名保留（`.pre-rollback-<日期>`），把寫回的複本放到正式路徑，擁有者與權限照原檔。
+    4. 用切換前的 image 與 env 重啟 VM 的 Compose（`docs/compose.md:60`；`worker.json` 維持 D22 的 `live_send: false`）。
+    5. 不用 Instant Rollback，因為它會恢復舊的 cron 定義。
+    - D1 Time Travel 不是回滾路徑：回滾要的是把切換後的變化寫回 SQLite（反向腳本）；Time Travel 只在 D1 端資料本身損毀、要先還原 D1 時考慮，保留天數依方案，執行前查。
   - 驗收：
     - 第 4 小步的每表計數與指紋，等於第 3 小步備份算出的值。
-    - 隔天 `daily_runs` 有一列、`delivery_status=sent`，Will 確認收到信。
+    - 隔天 `daily_runs` 有一列：`status` 是 complete，或 failed 且 `result.source_status` 是 failed（只有來源失敗）；`source_details` 裡至少一個來源 ok。網頁清單的總筆數等於 D1 `opportunities` 筆數；當天新寫入的 opportunities（D1 在切換前後的筆數差）都出現在清單。Will 在網頁上確認看得到。
+    - `WEB_WRITES=on` 已設，網頁上的回饋寫進正式 D1（D23）。
     - VM 的 worker 確認已停。
-  - 停止條件：指紋不符，或第一次自然排程沒有寄出 → 照回滾程序處理，不重寄。
-  - 需要人做的事：授權部署；存入寄送憑證；確認收到信。
+  - 停止條件：指紋不符，或第一次自然排程沒有完成收案 → 照回滾程序處理。
+  - 需要人做的事：授權部署；在網頁上確認看得到。
   - 完成後的狀態：VM 停機但保留，直到 D6 窗口結束；4c 的副本排程停用。
+  - 前提變更（Will 2026-11-05：「現在就做，不用觀察期」）：取消「被擋於 4e4b」，4e4b 三天觀察只做了 11-04 一天（4e4 驗收），不再補。
+  - 實作狀態（2026-11-06 00:1x–00:2x 台北，避開 09:00–10:59）：
+    1. 切換前：Vercel 最後兩筆 TS run `completed`（11-05 01:13Z、04:53Z）；Python `daily_runs` 11-05 `failed`（已結束）、`digest_outbox` 11-04、11-05 `pending`。沒有停用 Vercel Cron：整個切換在當天第一次排程前做完。
+    2. 切換前版本（回滾材料）：release `/opt/freelance-agent.d994cd2-jb518`，api／worker `freelance-agent-backend:d994cd2-jb518`，web `freelance-agent-web:b4dd278`；Vercel 前一版 `q4mgo3hk2`（讀 shadow D1）。
+    3. `docker compose … stop`：api、web、worker 都 `exited`（restart policy `unless-stopped`，重開機不會自己起來）。
+    4. 一致備份 `/var/lib/freelance-shadow/cutover/pre-cutover-20261106.sqlite3`（`snapshot.ts`，`snapshot ok`）；正式 D1 `freelance-agent-prod`（`913db1a2…`，ENAM），`import-copy` 25 張表全部 `same`（opportunities 2,982、source_receipts 3,103、mail_ingestion 367…），derived 3,004，`d1_rows_written 23780`，`import ok`，報告 `cutover/import-prod-20261106.json`；`check-storage-triggers` 0 signals。
+    5. Vercel env：`D1_DATABASE_ID` 拆成 Production（正式 D1）與 Preview（shadow D1，preview 不碰正式庫）；加 `WEB_WRITES=on`（Production）；名稱仍在白名單內、沒有寄送憑證。`vercel deploy --prod`（`ce1254d`）→ `jzp0qoy8t`，alias `freelance-agent-sigma.vercel.app`；`vercel curl /` 回 200、有職缺資料。
+    6. VM：`freelance-shadow-after.timer` disable（unit 檔留著）；回滾用映像 `freelance-agent-shadow:ce1254d`（含 `write-back.ts`），`shadow-compose.env` 的 `SHADOW_IMAGE` 改成它（備份 `shadow-compose.env.bak-d25d59d`）。
+    - 驗收（2026-11-13 23:3x 查正式 D1，`cf d1 query`，只看狀態與計數）：11-06 到 11-13 每天 `daily_runs` 一列，都是 `failed`、`source_status` `failed`（只有來源失敗）；11-06 來源 ok 20、partial 2（freelancer、weworkremotely）、failed 3（linkedin、talent、arbeitnow），之後每天 ok 18–19、failed 3–4（同三個，11-07 多 taiwanjobs）。`opportunities` 2,982 → 3,379（+397），`discovery_items` 3,379（網頁清單讀的投影，筆數相等）。VM 三個容器 `exited`、after timer `disabled`。
+    - 網頁回饋寫入（2026-11-15，Will「幫我測試」；`vercel curl` 對正式站一筆職缺，帶同站 Origin 與頁面上的 token）：`POST …/feedback` `interested` → 303 `?notice=saved`，正式 D1 `opportunity_tracking` 3 → 4、`tracking_events` 3 → 4、該職缺有一列；重新取頁後 `unsave` → 303 `?notice=unsaved`，events 5，狀態還原成 neutral（留下 1 列 tracking 與 2 筆事件）。
+    - Will 2026-11-15 在網頁上確認看得到資料。驗收全部通過。
 
 - [ ] **14. 收尾**
+  - 實作狀態（2026-11-15，分支 `step-14`，第一批）：
+    - 已刪：`backend/`、`frontend/`、`contracts/`、`deploy/`、根 `scripts/`、`gen_golden.py`、`web/src/ops/{import,rows,write-back}.ts`、`web/scripts/{import-copy,snapshot,verify-fingerprints,write-back}.ts`、`shadow-job.sh`、`rehearsal/`、`.dockerignore`；CI 拿掉 `backend` job。`001_sqlite.sql` 凍結到 `web/tests/fixtures/`。
+    - 偏離下面的刪除清單：`web/src/ops/` 沒有整個刪，留 `storage-triggers.ts`（D18／D20／D21 的觸發偵測，長期使用）與只剩 `DERIVED_TABLES`、`D1_TABLES` 的 `tables.ts`（`schema.test.ts` 用）；`web/scripts/check-storage-triggers.ts`、`migrate.ts`、`rebuild-projection.ts` 留著。
+    - `SCHEDULED` 已刪（量到 `RUNNERS` 扣停用 25 個、`SCHEDULED` 25 個、差集為空），PTT 的停用改成 `source-catalog.ts` 的 `disabled` 欄位。
+    - 文件改寫完成（`docs/compose.md` → `docs/operations.md`）；`docs/implementation-history.md` 在 2026-10-23 已移到私人封存 repo，舊部署段落直接刪除。殘留驗收：`residue: 10 allowed, 0 not allowed`。
+    - `check-storage-triggers` 補跑（2026-11-15，VM 上用 `:ce1254d` 映像對正式 D1，`--since 2026-11-06`）：`9 runs, 0 signals`。VM 的 after timer 自 11-06 停用後沒有東西每天跑它，接手方式待 Will 決定。
+    - 完成前設計審查（fresh subagent）9 項（blocking 0）：改 5（D6 提前結束寫回本計畫；D6 結束觸發的延後項列進 `docs/implementation-plan.md`；golden 行為案例的處理規則寫進 `AGENTS.md`；持續失敗的來源列成待辦；離線示範的觸發條件與 `.claude/rules` 的過期路徑）、記 2（來源目錄的 Python 死欄位與三張表合併、`ops/tables.ts` 歸位，都列進 `docs/implementation-plan.md`）、交 Will 2（`check-storage-triggers` 由誰每天跑；`001_sqlite.sql` 的結構比對要留還是換成 drizzle 漂移檢查）、駁回 0。
+    - 第二批（2026-11-15，分支 `step-14b`；Will：兩題「按照建議」、退役「同意」）：
+      - `/sources` 頁顯示到最近一次執行為止 7 天的儲存檢討訊號（`sourcesPage` 呼叫 `storageSignals`）；測試先紅（`expected undefined to deeply equal { runs: 2, reopened: [] }`）後綠。
+      - 舊 SQLite schema 的結構比對換成 `pnpm db:check`（`drizzle-kit check`、`generate` 後 `drizzle/` 不得有變動），接進 CI 的 web job；`001_sqlite.sql`、`sqliteWithSchema`、`ops/tables.ts` 刪除。能失敗的證明：在 scratch 副本的 `schema.ts` 給 `writer_lease` 加一欄，`drizzle-kit generate` 產生 `0005_*.sql`（`scripts/red-proof.py` 的 canary 判定不出來，改用手動副本）。
+      - 完成前程式碼審查（fresh subagent，1 輪）5 項（blocking 0）：改 2（`db:check` 只比快照不比 SQL 檔 → `tests/schema.test.ts` 加一例，比對 migration 建出來的表與欄位和 `schema.ts`，連同表集合；red-proof：`0000_schema.sql` 拿掉 `client_contacts.note`，該測試紅；操作手冊的頁面讀取數字與 `/sources` 描述）、駁回 3（都是 nit：trigger 原文不再逐字比對，行為測試仍在；`daily_runs.result` 不是物件時頁面會失敗，現行寫入端只寫物件；React key 在同日多收件人時重複，正式只有一個收件人，且主鍵改成只有日期的待辦會消掉它）。
+      - 退役：Vercel Preview 的 `D1_DATABASE_ID` 拿掉；shadow D1 `freelance-agent-shadow` 刪除（`cf d1 list` 剩 prod、ci-test、spike-1f）；Neon 專案 `fancy-water-44947465` 刪除（`neonctl projects list` 沒有它）；VM 上 3 個容器、38 個映像、2 個網路、`freelance-shadow-after` 的 unit 檔、`/opt/freelance-agent*`（23 個路徑）、`/opt/freelance-shadow`、`/var/lib/freelance`、`/var/lib/freelance-shadow`、`/etc/freelance-agent`、帳號 `freelance-agent` 都刪除（刪後 `ls` 與 `getent` 都查無）。VM 上的 Resend key 副本隨設定檔刪除；key 本身是正式環境在用的同一把，沒有撤銷。homelab 的 `sonarqube-scan@freelance-agent` timer 不屬於這個專案的部署，沒有動。
+      - 沒做：`D1_API_TOKEN` 重建（2026-11-30 到期）。`cf` 的登入沒有管理 API token 的權限（`/user/tokens` 與 `/accounts/…/tokens` 都回 403），要 Will 在 Cloudflare 後台建。
+    - 第三批（2026-11-15，分支 `step-14c`；Will 貼出剩下的五項說「繼續做」）：
+      - 每天失敗的三個來源：LinkedIn、Talent.com 是規則造成的（歷來任何一封被隔離的信都讓來源算失敗；正式 D1 查到 Talent 2 封是 10-23 的、LinkedIn 10-27 起每天約 4 封 `template`），改成只看當次執行（當次有信讀不到或解析不了、掃描不完整、有重排的信沒重讀）。66 個 golden 情境只有 `tasker_conflict_record_not_overwritten` 與 Python 不同，移出比對、另寫明確期望。Arbeitnow 本機同一支 `scan()` 成功（20 頁 3,914 筆），Vercel 上那一步 01:15:21–01:15:27 就失敗，原因沒被記錄；`runSource` 加 `error` 欄位（`http_<status>` 或錯誤類別，不含訊息），`/sources` 顯示。red-proof 5 個 mutant 全 killed。LinkedIn 被拒的那種通知格式還沒修：要信的內容，正式 Resend key 只在 Vercel。
+      - `WEB_WRITES` 從程式拿掉（頁面、路由、守門、測試）。
+      - `daily_runs` 主鍵改成只有 `local_date`：migration `0005_daily_runs_key`（重建表、拿掉 `recipient`；drizzle 產生的兩行 `PRAGMA foreign_keys` 拿掉，這張表沒有外鍵）；正式 D1 查到 59 列、59 個日期、1 個收件人，重建不會撞鍵。`DIGEST_RECIPIENT` 不再讀。測試：0000 的表放兩列後套 0005，列與結果原樣保留，同日第二列被拒。**還沒套到正式 D1、還沒部署**。
+      - 長期檢查逐項核對都已在 CI，見 `docs/implementation-plan.md`。
+      - 完成前程式碼審查（fresh subagent，1 輪）3 項（blocking 0）：改 1（`errorKind` 對非字串的 `name` 用 `String()`）、記 1（信件來源內部接住的例外沒有 `error`：補上會讓 5 個 golden 情境不相等並造成 `sync.ts` ↔ `run-source.ts` 循環引用，文件改寫成實際範圍，列進待辦等 golden 拆分）、駁回 1（nit：只有舊拒收列又沒新信的來源顯示 `waiting`，是新規則的本意）。
+      - 沒做：v2 雜湊與 golden 拆分（要先定計畫，見下）。
+    - 還沒做（清單在 `docs/implementation-plan.md`）：`WEB_WRITES` 退場、回饋簽名與排序匯出、`DIGEST_RECIPIENT` 與 `daily_runs` 主鍵、v2 雜湊與 golden 拆分、長期檢查接進 CI、VM／Neon／shadow D1 退役（每項刪除前問 Will）。
   - 刪除：
     - `backend/`、`deploy/`、`frontend/`、`contracts/`。
     - `scripts/test_compose.py`、`test_installed.py`、`test_workbench_upgrade.py`、`verify_cutover.py`。
     - `scripts/check_boundaries.py`，由 dependency-cruiser 取代。
-    - VM 上 4c 的副本容器，以及 `web/src/ops/`、`web/scripts/{converge.ts,compare.ts,snapshot.ts,shadow-job.sh,verify-fingerprints.ts}`。
+    - VM 上 4c 的副本容器，以及 `web/src/ops/`、`web/scripts/{import-copy.ts,snapshot.ts,shadow-job.sh,verify-fingerprints.ts}`（`replay-digest.ts`、`check-novelty.ts` 已在 10f 刪除）。
     - `registry.ts` 的 `SCHEDULED` 與 `enabledSources` 的 `scheduled` 參數（release toggle 到期：等於 `RUNNERS` 扣 `DISABLED` 時，最晚步驟 9 的信件來源全部排上後）。`DISABLED` 改成 source catalog 的資料欄位（PTT 被擋是長期事實，不是開關）。執行中可切換的營運開關（ops toggle）不預先做；觸發：第一次有來源需要比一次授權部署更快關掉，那時做 TS 自己的 DB 表加 UI 開關（切換後 DB 不再被覆蓋，Python 設定契約也已刪除）。
     - `web/tests/fixtures/gen_golden.py`（依賴 `backend/`）；`golden.json` 保留。刪 `backend/` 前先把 `001_sqlite.sql` 凍結進 `web/tests/fixtures/`，改 `web/tests/helpers/db.ts` 的 `SQLITE_SCHEMA_PATH`。
+  - 步驟 11 完成前設計審查記下的五項（`asGroup` 與 `{id: token}` 回饋簽名、`groupItems` 排序與測試專用匯出、`globals.css` 的舊 class、`WEB_WRITES` 退場、去向表）：前兩項在 golden 的 `groups` 比對不再需要時（D6 窗口結束，雜湊邊界解除）一起改；`globals.css` 隨刪 `frontend/`；`WEB_WRITES` 在 D6 窗口結束後。
   - 更新：
     - `AGENTS.md`：收斂遷移期規則與技術棧。
     - `README.md`。
@@ -532,13 +744,13 @@
   - 長期檢查接進 CI：schema 漂移、trigger 測試、指紋相容測試、step 型別檢查。
   - 延後項附觸發條件，搬回主清單。
   - D6 窗口結束時處理（2026-10-24 設計審查記下的終局；2026-10-26 依 D17 改寫：不再是「照抄或原生二選一」，而是分成「現在就原生」與「窗口結束後換版本」兩組）：
-    - 現在就原生（不影響任何已存雜湊，在各自相關的步驟裡做，不等步驟 14）：業務模組改用 TS 原生型別與 `DomainError` 類別階層，移除 `PyError` 字串分類（步驟 10c、11 起，新程式不再用）；`FAILURE_REASON` 併進 runner spec；`readNotification` 只為例外而呼叫的 `qualify` 刪除；`AccessBlocked` 歸到 collection；ranking／render 的 Python `round`／格式化照抄換原生（決定 R1 的投影步驟一起做）；`mailRecords` 的讀取順序改成明寫的規則；非雜湊的時間欄位改 `timestamptz`、0/1 旗標改 `boolean`（反向腳本負責轉回 SQLite 格式）。
+    - 現在就原生（不影響任何已存雜湊，在各自相關的步驟裡做，不等步驟 14）：業務模組改用 TS 原生型別與 `DomainError` 類別階層，移除 `PyError` 字串分類（步驟 10c、11 起，新程式不再用）；`FAILURE_REASON` 併進 runner spec；`readNotification` 只為例外而呼叫的 `qualify` 刪除；`AccessBlocked` 歸到 collection；ranking／render 的 Python `round`／格式化照抄換原生（決定 R1 的投影步驟一起做）；`mailRecords` 的讀取順序改成明寫的規則。（原有「時間欄位改 `timestamptz`、0/1 旗標改 `boolean`，反向腳本轉回」是 Postgres 時代的句子，D19 改 D1 後不成立：D1 是 SQLite 方言；D6 窗口內 `TABLES` 結構凍結，見不變量表。2026-11-03 步驟 12 開工審查刪除。）
     - 窗口結束後換版本（會改到已存雜湊的輸入）：下列照抄在 D6 前必須和 Python 一致，窗口結束後換成標準實作，寫入改用 v2 雜湊並把已知職缺一次重新基準化（只差版本不通知），v1 函式保留來驗證舊列；`external_id`／canonical URL（`url.ts` 的 `urljoin`）不換，或附舊→新 id 對照表。換之前在 VM 量受影響的職缺數。範圍：`html.ts` 與 `http.ts` 的 `loadsBytes`（盤點缺陷 23）；步驟 7 的 `email.ts` `parsedate_to_datetime`、`re.ts` 的 `\b`＋IGNORECASE、`unicode.ts` 的 `pyInt`／`pyIsDigit`／`pyUpperAscii` 與相關表、`xml.ts` 的編碼判斷；步驟 8 各批的 `re.ts`（`translate`、lookahead、dotAll、`pyFindall`／`pySub`／`pyReSplit`、`\Z`／`pyMatch`）、`unicode.ts`（`pyFloat`、`pyIntToFloat`、`space`／`cased`／`upper` 表、`pyUpper`、`pyRstrip`）、`datetime.ts`（`fromTimestamp`、`dateFromIsoformat`）、`json.ts`（4300 位上限、`rawDecode`）、`xml.ts`（`attrib`、BOM、宣告編碼）、`codecs.ts`、`http.ts` 的 `urlopenRead`／`raiseForUrllibStatus`、taiwanjobs 的 `STRPTIME_YMD`；步驟 9a 的 `getaddresses`／`AddrlistClass`、`utf8Length`；步驟 9b 的 glassdoor `received_at` 格式、cake 的 base64／zlib 規則、`queryValues` 的拒收、`html.ts` 未結束 comment。
     - `golden.json` 拆成兩份：v1 雜湊相容（永久保留，驗證舊列用）與 Python 行為對照（刪除）。
     - 照抄清單的原始逐條紀錄（每批的理由與審查來源）見 `git show dbd9b12:docs/plans/2026-10-23-nextjs-vercel-migration.md` 的本段。
   - 需要人做的事：
     - VM 退役。
-    - 確認 Neon 與 Vercel 帳單。
+    - 刪 Neon 專案 `freelance-agent`（Will 授權），確認 Cloudflare 與 Vercel 帳單。
     - 更新 repo 外的 wiki 專案頁（交給 recording 流程）。
   - 驗收：
     - `rg -n -l "oci-a1|compose|huey|8327|3327|freelance\." .` 的輸出交給 `check_inventory.py`，只剩 `allowed-residue.md` 列的命中。
@@ -547,7 +759,7 @@
 
 ## 決定
 
-- **D1 Vercel 方案、資料庫供應商與區域**（狀態：已決 2026-10-23，Will 照建議（A）；擋住步驟：1、2；需要的事實：Workflows 的 Hobby 用量與 Neon 免費方案的 branch／儲存上限，在 1b 量）
+- **D1 Vercel 方案、資料庫供應商與區域**（狀態：已決 2026-10-23，Will 照建議（A）；資料庫供應商由 D19（2026-10-26）改成 Cloudflare D1，Vercel 部分仍有效；擋住步驟：1、2；需要的事實：Workflows 的 Hobby 用量與 Neon 免費方案的 branch／儲存上限，在 1b 量）
   - A：Vercel Hobby（免費）＋ Neon 免費方案，function 與 DB 放同一區（Neon 的 Singapore 搭 Vercel `sin1`，或都放 `iad1`）——預期成本 0，但 Workflows 按用量計費，要 1b 確認。cron 有一小時誤差，函式 300 秒；非商業條款用在找兼職算灰色地帶（推論）。（建議，先用；條款疑慮或時間精度不夠時升 Pro）
   - B：Vercel Pro（每月 20 美元）＋ Neon——cron 可以每分鐘、函式 800 秒、條款沒疑慮。
   - C：Supabase 取代 Neon——多了 auth 與 storage，本專案用不到。
@@ -573,7 +785,7 @@
   - B：只有一支 cron——最簡單，但漏觸發的那天就沒有摘要。
   - C：準時 09:00 並每分鐘補跑——需要 Pro 或 D2-C。
 
-- **D6 切換後的回滾窗口**（狀態：已決 2026-10-23，Will 照建議（A）；擋住步驟：12、13）
+- **D6 切換後的回滾窗口**（狀態：已決 2026-10-23，Will 照建議（A）；擋住步驟：12、13；**2026-11-15 提前結束**：Will 被問「要現在提前結束回滾窗口嗎」時選「提前結束，現在做」，原訂到 11-20。依據：11-06 到 11-13 連 8 天自然排程通過、網頁讀寫已驗。之後出問題只往前修）
   - A：14 天，VM 停機但保留，反向腳本隨時可跑。（建議）
   - B：7 天——比較快收掉 VM，只涵蓋一週的自然排程。
   - C：不保留回滾——第一週出問題只能往前修。
@@ -587,7 +799,7 @@
   - B：同 A，但歷史核准失效保護不改寫，改成「歷史 approval 一律唯讀、不可再用於送出」，並同步改 `AGENTS.md` 的對應規則——程式較少，但規則要改。
   - C：`records.py` 也不改寫，切換時把 envelope 正規化成新欄位——schema 較乾淨，但多一道資料轉換，比對器要多一層對應。
 
-- **D9 摘要寄送通道**（狀態：已決 2026-10-23，Will 照建議（A）；擋住步驟：1d、10、13）
+- **D9 摘要寄送通道**（狀態：已決 2026-10-23，Will 照建議（A）；**2026-11-03 被 D22 取代**；擋住步驟：1d、10、13）
   - A：沿用 Gmail SMTP（app password，smtp.gmail.com:465）——不改寄件人與收件體驗；要 1d 驗證 Vercel 能連出 465。（建議；現況已確認是 SMTP）
   - B：改用 Resend 寄送（repo 已有 `resend_delivery.py`）——HTTP API，serverless 最穩；需要自訂寄件網域（`jobs.py:12`），寄件人會改變。
   - C：Gmail API OAuth——不需要 app password，但要處理 refresh token 的存放。
@@ -608,7 +820,7 @@ ADR：`docs/adr/2026-10-23-nextjs-vercel-full-stack-rewrite.md`（選 C 與已�
   - A：不搬，切換後停用這兩個來源；歷史資料照搬，`platform-connectivity.md` 標明原因——損失極小（3 筆）。（建議）
   - B：在 VM 或 Mac 保留一個只抓 PTT 的小程式，寫入 Neon——保住來源，但留下要維護的主機，和搬離 VM 的目標衝突。
 
-- **D13 Neon 傳輸量與讀取路徑**（狀態：已決 2026-10-24，Will 照建議；擋住步驟：11、13；事實：步驟 5 量到一次 `list`／分組回饋約 8.1 MB，Neon 免費方案每月 5 GB、超量暫停 compute）
+- **D13 Neon 傳輸量與讀取路徑**（狀態：已決 2026-10-24，Will 照建議；換到 D1 後預算改成 D1 每日列讀取與列寫入，驗收見步驟 11；擋住步驟：11、13；事實：步驟 5 量到一次 `list`／分組回饋約 8.1 MB，Neon 免費方案每月 5 GB、超量暫停 compute）
   - A：讀取路徑瘦身提前到步驟 11，列為切換前提。（建議，已選）
   - B：維持步驟 14 才改——切換後每天約 20 次回饋就可能超額，摘要跟著停。
   - C：升級 Neon 付費方案——每月 500 GB，但多一筆固定費用，且不解決每次讀 8 MB 的延遲。
@@ -622,7 +834,7 @@ ADR：`docs/adr/2026-10-23-nextjs-vercel-full-stack-rewrite.md`（選 C 與已�
   - 終局：切換時這把 key 就是正式的收信 key（步驟 13 第 5 小步）；VM 上的 key 留到 D6 窗口結束才撤銷，因為回滾要用。
   - 狀態更新：已決 2026-10-25，Will 選 A。需要人做的事：在 Resend 建專用 key、存進 Vercel production env（`RESEND_API_KEY`、`RESEND_INBOX`，Sensitive）後回 `done`，再授權部署與排程。
 
-- **D15 摘要怎麼判斷已通知**（狀態：已決 2026-10-26，Will 同意；擋住步驟：10b2）：已通知帳本，和 snapshot 同交易推導、不可改，選取時 join 狀態。否決：每天重掃全部 snapshot（傳輸量隨歷史成長，碰 Neon 免費上限）、只看最近 N 天（改變產品行為）。ADR：`docs/adr/2026-10-26-digest-ledger-shared-read-model-native-port.md`。
+- **D15 摘要怎麼判斷已通知**（狀態：已決 2026-10-26，Will 同意；**2026-11-03 被 D22 取代，帳本在 10f 刪除**；擋住步驟：10b2）：已通知帳本，和 snapshot 同交易推導、不可改，選取時 join 狀態。否決：每天重掃全部 snapshot（傳輸量隨歷史成長，碰 Neon 免費上限）、只看最近 N 天（改變產品行為）。ADR：`docs/adr/2026-10-26-digest-ledger-shared-read-model-native-port.md`。
 - **D16 衍生資料的讀取**（狀態：已決 2026-10-26，Will 同意；擋住步驟：10e、11）：UI 與摘要共用一份寫入時投影，取代 D13 原本「只做 UI」的路徑與步驟 14 的摘要 `listIn`。否決：兩條讀取路徑（同一份衍生資料兩套算法會漂移）、全表加快取（serverless 不共用記憶體、每次回饋都失效）。ADR 同上。
 - **D17 移植忠實度**（狀態：已決 2026-10-26，Will：「也不一定輸出一致，可以用更好的方式重構」；擋住步驟：10c 起所有新程式、步驟 14）：不再照抄 Python 的實作，也不要求輸出和 Python 一致；改原生寫法，shadow 與 replay 的差異逐項列出、經 Will 接受（完成定義原本就允許）。D4 的目的（不重收、不重複通知）由兩條護欄守住：雜湊加演算法版本，只差版本時重新基準化不通知；`external_id` 不變或附舊→新 id 對照表。已存雜湊的演算法只在 D6 窗口結束後換（窗口內 Python 要能回滾），v1 函式保留驗證舊列。修改了 2026-10-23 ADR 的 D0（輸出一致）與 D4（永久逐位元相容）。ADR 同上。
 - **D18 跨來源去重與投影形狀**（狀態：已決 2026-10-26，Will 照建議選 A3、B1；擋住步驟：10e1、10e2、11）：事實（2026-10-26 在 shadow 副本量到）：2,447 筆都只有 URL key、沒有一筆有 content key，沒有任何兩筆共用 key，現行分組在 Python 與 TS 都從未合併；同公司＋同職稱 16 組（跨來源 1）、只看同職稱 55 組（跨來源 7）；內容版本 6 筆在 3 筆 opportunity 上。選 A3：不做跨來源合併，每筆是單一成員群組，DTO／snapshot／token 形狀不變。否決：A1 照現行「衝突保持分開」做增量群組（key 索引、閉包重算，正式資料上合併 0 筆）、A2 現在就做連通分量＋survivorship（在現有 key 下同樣合併 0 筆，要放寬比對才有作用，放寬會誤併）。讀取模型選 B1（衍生投影表）；正規化 `opportunities`（B2）是 D6 窗口結束後的終點（Python 回滾要讀 SQLite 形狀，external）。加回去重的觸發：近 7 天候選裡跨來源同職稱配對達 3 組且人工抽樣確認為同一職缺，或某個 parser 開始廣泛提供 `company`。`docs/design.md` 的「去重與人工狀態」描述的是現行 Python 正式系統，切換（步驟 13）時改寫。ADR 同上（2026-10-26 修訂段）。
@@ -632,6 +844,10 @@ ADR：`docs/adr/2026-10-23-nextjs-vercel-full-stack-rewrite.md`（選 C 與已�
 - **D21 存取路徑與額度隔離**（狀態：已決 2026-10-26，Will：走 REST、用免費方案、切換後 CI 與正式同一個 Cloudflare 帳號；擋住步驟：4e）：選項與用量見 `d20-d21-brief.md` v2.1。存取：REST 的 `/raw` 端點，token 直接用現有的帳號層級 user token（Will 2026-10-26：「直接用現在的」；2026-11-30 到期，到期前重建並換掉各處的值）。額度：不開 Workers Paid；D1 shadow 不每天收斂（Will 2026-10-26），只在換過去時載入一次，每日寫入約 1–2%（推論），原本的增量 converge（舊 4e5）不需要，1f 的 50% 撤回觸發遠低於門檻。否決：Workers Paid（每月 5 美元）、Worker 代理（多一個 runtime；觸發：任一次 429、一次每日執行請求數超過 600、帳號加入別的專案的資料庫）、CI 放另一個帳號。
 
 拍板順序：D1、D3、D4、D6、D7、D8、D10、D11 已於 2026-10-23 拍板。D9 於同日拍板（A）。D2、D5、D12 在 spike 1 之後於同日拍板（A）。D13 於 2026-10-24 拍板（A）。D14 於 2026-10-25 拍板（A）。D15、D16、D17、D18（含 P1）、D19 於 2026-10-26 拍板；D20、D21 於 2026-10-26 拍板。D2 等 spike 1b，D5 等 D1 與 D2，在步驟 1 完成後再交。
+
+- **D22 不建摘要、不寄信，先只做網頁前端**（狀態：已決 2026-11-03，Will：「不需要摘要，也不要寄送 email，我先只要有網頁前端可以看就好」；四個選項依建議或 Will 的選擇：Python 也現在停寄、TS 摘要程式刪除、前端第一版做清單＋收藏／略過（含設定）、現在在分支上開工）：取代 D9、D15，改寫步驟 10（新增 10f、取消 10d）、11、12、13、14 與範圍、不變量、全域約束。Python 停寄的做法與回滾見前提第一條；11-04 確認當天摘要停在 `pending`。重新加回摘要的觸發見範圍的延後。
+
+- **D23 切換前網頁唯讀、提前切換、切換後暫時沒有工作台**（狀態：已決 2026-11-03，Will：切換前寫入怎麼處理選「提前切換」，工作台選「接受，要用時再做」；計畫審查指出 shadow 期寫入會在切換時消失後提出；擋住步驟：11、13）：選項：切換前唯讀／可寫但標明會丟／切換時合併／提前切換；工作台：接受延後／切換前要有／只要投案紀錄。結論：步驟 11 的寫入由 `WEB_WRITES` 開關控制，切換前關閉；11 完成後接著做 12、13（仍等 4e4b 與 D6 的回滾準備）；投案、客戶、模板、草稿在切換後暫時沒有入口，資料照搬，要用時再改寫。
 
 ## 進度
 
@@ -643,14 +859,14 @@ ADR：`docs/adr/2026-10-23-nextjs-vercel-full-stack-rewrite.md`（選 C 與已�
 | 2 盤點去向 | 完成 | `check_inventory.py` exit 0（243＋29 列、20 項缺陷）；改一列為 TBD 時 exit 非 0；6 個計畫缺口已補進步驟 5、10、11、13 | `--residue` 要到步驟 14 才跑 | |
 | 3 Walking skeleton | 完成 | 本機：`pnpm typecheck`、`pnpm boundaries`（違規 import 被擋）、`pnpm test` 5/5（mutation：移除開頭標 failed → 2 失敗）、`pnpm build`；preview 未登入 302、錯誤 secret 401、觸發 cron 後頁面出現 `skeleton ok`；舊路徑 diff 為空。CI：public repo run 39968672002，backend ✓、web ✓ | 無 | `813df86`（archive repo）；公開版 `5b94e25` |
 | 4 共用層 | 完成 | 本機與 CI（run 39986551118、39989561988）全綠；mutation 全部會失敗。VM（2026-10-24）：正式副本收斂 25 表來源／目標指紋相同，同副本收斂兩次報告相同，自我比對 0 差異；Python（正式 `d994cd2` 映像）與 TS 對同一份正式資料的 `list()`（2,226 筆、9,385,428 位元組）與分組（11,379,263 位元組）sha256 相同；`freelance-shadow-morning.timer` 已啟用，正式容器未變動 | 08:30 timer 首次自然執行待觀察；10:30 after timer 在步驟 5 啟用 | `a3de985`、`e7b8c51`、`13d991c` |
-| 4e 儲存層換 D1 | 進行中（拆成 4e1–4e4b；D20、D21 已決）；4e1 完成（`0701406`）、4e2a 完成（`789d83c`）、4e2b 完成（`e988871`、觸發檢查 `253fb17`）、4e3 完成（`fd88c11`、`7a4942c`）、4e4 的 CI 與依賴準備好（`afebf31`；2026-11-03 推上 origin、合入 dev 成 `0bb463c`，draft PR #2），都在分支 `4e-d1` | 4e3（替身）：全套 38 檔 438 過、1 skip、0 紅；`pnpm typecheck`、`pnpm boundaries`、`pnpm build` 全綠（4e 開始以來第一次）；`ops.test.ts` 15 個（匯入兩次報告相同、位元組不變、schema 完整、匯入後可寫；tracking_events id 接續；D1 專屬表不動；帳本重建；斷線後重跑；值型別不符拒絕、NUL 照樣往返；表集合不符拒絕；租約被占時放棄；DDL 取自目錄；migration 經租約套用 ALTER；snapshot；replay 相同、竄改、無 digest、inconclusive）；`scripts/replay-digest.ts` 在合成副本上實跑 same、無 digest 時 inconclusive；mutation 5 項全紅（匯入不重建帳本、匯入漏一張表、反向 drop 改正向、重建不含 trigger、live 資料庫的 migration 不走租約）；設計審查 7 項（改 5、記 1、提 1）。4e2b（替身）：全套 37 檔 421 過、14 紅、1 skip，紅的只有 `tests/ops.test.ts`（4e3 範圍）；新增 `tests/write-units.test.ts` 18 個（一個請求讀、一個請求寫；同一批重複 `external_id` 看得到前面的寫入；1,300 筆分批、每批 receipt 跟著職缺、健康狀態最後；沒有守衛被 client 拒送；租約過期被拿走時舊持有者被擋並重讀重算，兩邊改動都在；釋放後同一 token 被擋；UI 等租約後兩邊都寫進；UI 5 秒逾時與租約一直被搶各回 409；持有者當掉時等過期；`write_attempts` 7 天清理；非收案單元不分批；async 計算被擋；純 INSERT 與 upsert；儲存失敗的 reason 與計數；結果不明時 track 與內容版本都只寫一次；每日用量進 result 頂層）；`novelty.test.ts`、`scale.test.ts`、golden 全過；mutation 4 項全紅（拿掉守衛＋client 檢查、守衛只比 token、疊加層不回傳尚未送出的寫入、結果不明時直接重送），另 1 項（等租約後沿用沒租約時的讀取）紅；`pnpm boundaries` 過；`pnpm typecheck`、`pnpm build`（Turbopack 與 workflow 編譯成功）只紅在 4e3 範圍（`scripts/*`、`src/verify/replay.ts`、`tests/ops.test.ts`）；設計審查兩輪（15 項：改 10、記 2、駁回 2、部分駁回 1）。4e2a（替身）：`schema.test.ts` 10、`delivery.test.ts` 15、`daily-runs.test.ts` 4、`tests/d1-paths.test.ts` 8 個全過；全套 297 過、115 紅、4 skip，紅的全在允許範圍（第 2、3 類寫入與依賴它們的測試、4e3 的 ops），歸因實驗見 4e2a 實作狀態；mutation 10 項全紅（`finishDigest` 拿掉 `status = 'attempted'`、`claimDailyRun` 不讀回、`readAll` 每個讀取一個請求、`insertDigest` 不接唯一鍵失敗、`retrying` 不拆 drizzle 的 cause、欄位型別漂移、唯一鍵變一般 index、submission trigger 本體被拿掉、帳本 key 改成綁定參數、backfill 每份 digest 一個請求）；`pnpm boundaries` 過；`pnpm typecheck`、`pnpm build` 只紅在允許範圍（build：5 個 `writeTransaction` 匯入）；設計審查 6 項（改 4 記 2）。4e1：`src/db/d1` 9 個測試（HTTP 錯誤分類 7 種、bigint／布林編碼、不安全整數 fail closed、替身拒絕交易語句與 101 個參數與 100 KB＋1、batch 原子、drizzle 查詢與 batch）；`tests/d1-real.test.ts` 對 spike D1 通過（沒設 env 時 skip）；mutation 2 項全紅（替身拿掉 BEGIN 檢查、client 拿掉不安全整數檢查）；`pnpm typecheck`、`boundaries`、`build` 過；全套 36 檔 407 過 1 skip（本機 Postgres） | CI（2026-11-03，PR #2 run `41551184578`，`0bb463c`）5 個 job 全過；`d1` job 對 CI 專用庫 `freelance-agent-ci-test` 跑 2 檔 6 個測試（空庫套全部 migration、writer lease 取得／拒絕／fencing、250 個 key 一個 `json_each` 參數、匯入報告相同、寫入額度）；shadow 與正式 D1 尚未套 migration；VM 映像未建 | `0701406`、`789d83c`、`e988871`、`253fb17`、`fd88c11`、`7a4942c`、4e4 準備 `afebf31`（分支 `4e-d1`） |
+| 4e 儲存層換 D1 | 進行中（拆成 4e1–4e4b；D20、D21 已決）；4e1 完成（`0701406`）、4e2a 完成（`789d83c`）、4e2b 完成（`e988871`、觸發檢查 `253fb17`）、4e3 完成（`fd88c11`、`7a4942c`）、4e4 程式完成待驗收（2026-11-03：PR #2、#3 合進 main `6c33182`，shadow D1 一次匯入 ok，Vercel `fpy1yk482`，VM 映像 `:6c33182`；等 11-04 的 TS run 與 after job；同日查 Python 當天摘要停在 `pending`，D22） | 4e3（替身）：全套 38 檔 438 過、1 skip、0 紅；`pnpm typecheck`、`pnpm boundaries`、`pnpm build` 全綠（4e 開始以來第一次）；`ops.test.ts` 15 個（匯入兩次報告相同、位元組不變、schema 完整、匯入後可寫；tracking_events id 接續；D1 專屬表不動；帳本重建；斷線後重跑；值型別不符拒絕、NUL 照樣往返；表集合不符拒絕；租約被占時放棄；DDL 取自目錄；migration 經租約套用 ALTER；snapshot；replay 相同、竄改、無 digest、inconclusive）；`scripts/replay-digest.ts` 在合成副本上實跑 same、無 digest 時 inconclusive；mutation 5 項全紅（匯入不重建帳本、匯入漏一張表、反向 drop 改正向、重建不含 trigger、live 資料庫的 migration 不走租約）；設計審查 7 項（改 5、記 1、提 1）。4e2b（替身）：全套 37 檔 421 過、14 紅、1 skip，紅的只有 `tests/ops.test.ts`（4e3 範圍）；新增 `tests/write-units.test.ts` 18 個（一個請求讀、一個請求寫；同一批重複 `external_id` 看得到前面的寫入；1,300 筆分批、每批 receipt 跟著職缺、健康狀態最後；沒有守衛被 client 拒送；租約過期被拿走時舊持有者被擋並重讀重算，兩邊改動都在；釋放後同一 token 被擋；UI 等租約後兩邊都寫進；UI 5 秒逾時與租約一直被搶各回 409；持有者當掉時等過期；`write_attempts` 7 天清理；非收案單元不分批；async 計算被擋；純 INSERT 與 upsert；儲存失敗的 reason 與計數；結果不明時 track 與內容版本都只寫一次；每日用量進 result 頂層）；`novelty.test.ts`、`scale.test.ts`、golden 全過；mutation 4 項全紅（拿掉守衛＋client 檢查、守衛只比 token、疊加層不回傳尚未送出的寫入、結果不明時直接重送），另 1 項（等租約後沿用沒租約時的讀取）紅；`pnpm boundaries` 過；`pnpm typecheck`、`pnpm build`（Turbopack 與 workflow 編譯成功）只紅在 4e3 範圍（`scripts/*`、`src/verify/replay.ts`、`tests/ops.test.ts`）；設計審查兩輪（15 項：改 10、記 2、駁回 2、部分駁回 1）。4e2a（替身）：`schema.test.ts` 10、`delivery.test.ts` 15、`daily-runs.test.ts` 4、`tests/d1-paths.test.ts` 8 個全過；全套 297 過、115 紅、4 skip，紅的全在允許範圍（第 2、3 類寫入與依賴它們的測試、4e3 的 ops），歸因實驗見 4e2a 實作狀態；mutation 10 項全紅（`finishDigest` 拿掉 `status = 'attempted'`、`claimDailyRun` 不讀回、`readAll` 每個讀取一個請求、`insertDigest` 不接唯一鍵失敗、`retrying` 不拆 drizzle 的 cause、欄位型別漂移、唯一鍵變一般 index、submission trigger 本體被拿掉、帳本 key 改成綁定參數、backfill 每份 digest 一個請求）；`pnpm boundaries` 過；`pnpm typecheck`、`pnpm build` 只紅在允許範圍（build：5 個 `writeTransaction` 匯入）；設計審查 6 項（改 4 記 2）。4e1：`src/db/d1` 9 個測試（HTTP 錯誤分類 7 種、bigint／布林編碼、不安全整數 fail closed、替身拒絕交易語句與 101 個參數與 100 KB＋1、batch 原子、drizzle 查詢與 batch）；`tests/d1-real.test.ts` 對 spike D1 通過（沒設 env 時 skip）；mutation 2 項全紅（替身拿掉 BEGIN 檢查、client 拿掉不安全整數檢查）；`pnpm typecheck`、`boundaries`、`build` 過；全套 36 檔 407 過 1 skip（本機 Postgres） | CI（2026-11-03，PR #2 run `41551184578`，`0bb463c`）5 個 job 全過；`d1` job 對 CI 專用庫 `freelance-agent-ci-test` 跑 2 檔 6 個測試（空庫套全部 migration、writer lease 取得／拒絕／fencing、250 個 key 一個 `json_each` 參數、匯入報告相同、寫入額度）；shadow 與正式 D1 尚未套 migration；VM 映像未建；4e4 驗收過（2026-11-04 查，新版 Vercel `q4mgo3hk2`、VM `:d25d59d`）：當天 TS run `wrun_41M6J1XDNE0GYWNSN1GASG5XKE`（09:13 開始）`completed`（另有 12:53 一筆 `wrun_41M6JEFNHZ0GGZ22EMXYYAGF9E` 也 `completed`）；VM after job 10:30 `snapshot ok`、`storage triggers since 2026-11-04: 1 runs, 0 signals`、正常結束；Python `digest_outbox` 11-04 列 `pending`（唯讀查，只看狀態）；步驟 12 CI 重跑全綠；0004 套到 shadow D1（2026-11-04 19:2x，Will 授權；VM 用 `:d25d59d` 映像跑 `scripts/migrate.ts`，`migrations applied: 5`；`sqlite_master` 查到 `daily_runs`、`discovery_items`、`discovery_versions`，沒有 `digest_novelty`） | `0701406`、`789d83c`、`e988871`、`253fb17`、`fd88c11`、`7a4942c`、4e4 準備 `afebf31`（分支 `4e-d1`） |
 | 5 TS 端排程骨架 | 完成 | 正式專案部署；手動觸發（01:17）回 not due、shadow 無寫入；`vercel env ls production` 只有 4 個 key、無寄送憑證；Neon 傳輸量已量；2026-10-24 自然執行：08:31 morning `converge ok`、09:14 cron 寫唯一一列 `complete`、12:53 cron log「已有 run」 | | `199bef1`、`e6a299c` |
 | 6 試點 Jobicy／Remotive | 進行中 | 本機：golden（HTML 98、normalize 96）、真實 feed 209 筆逐位元組相同、6 個 Python 案例、5 個 mutation、獨立審查 2 份；7 天比對第 1 天（10-25）logic 0、timing 0；第 2 天（10-26）jobicy、remotive 0 差異 | 7 天比對第 3–7 天、比對器 mutation；2026-10-24 已部署、after timer 已 enable；10-25 起比對範圍擴大為 16 個來源 | |
 | 7 CryptoJobsList | 已部署（2026-10-25，`920b6b4`） | 本機：golden（RSS 123、text 127、日期 126、int 26）、真實 feed 100 筆逐位元組相同、4 個 Python 案例、交易邊界 mutation | 3 天比對第 1 天（10-26）0 差異；第 2–3 天未跑；10-26 發現 `source_details` 記成 `invalid_source_result`（10a 缺陷，見步驟 10，已修待部署）；依序執行的 fan-out 隨同一次部署上線 | |
 | 8 其餘免登入來源 | 進行中 | 第 1 批（himalayas、hackernews、v2ex）與 getonboard 程式完成：golden、真實回應逐位元組相同、9 個 store 案例、13 個 mutation、差分模糊測試與設計審查；第 2 批（public_feeds 4 個）程式完成：golden、真實回應 351 筆逐位元組相同、14 個 store 案例、13 個 mutation、設計審查；第 3 批（nodesk、justremote、dynamitejobs、jobbank518、chickpt）程式完成：golden、5 個來源的實抓回應輸出逐位元組相同、37 個 Python 案例、25 個 mutation、設計審查（改 4、記 1） | 第 1–3 批 2026-10-25 已部署（`920b6b4`），3 天比對 10-26 起；jobbank518 索引頁修正（Python 也上 VM，見第 3 批）；最後一批（taiwanjobs、arbeitnow、freelancer）2026-10-25 程式完成：golden、真實回應逐位元組相同、29 個入庫案例、20 個 mutation、設計審查（改 4、記 2），同日部署（`82cd89d`），3 天比對第 1 天（10-26）：logic 1（weworkremotely 的 health，以抓取時間差解釋，見步驟 6 第 2 天）、timing 12（himalayas、remoteok 晚抓看到的新職缺）；第 2–3 天未跑。step 耗時已量（10-26，見步驟 10「10-26 自然執行」）：freelancer 25.5 秒、最長 step 25.5 秒，低於觸發值 | |
 | 9 信件來源 | 進行中 | 9a（共用收信、tasker、linkedin）與 9b（cake、104、talent、glassdoor）程式完成：golden（寄件者、主旨 gate、parser、read_notification、41 個 sync 情境逐表比對）、12＋16 個 mutation、設計審查兩輪（9a 改 2 記 1 提 1 駁回 1；9b 改 5） | 2026-10-25 排程並部署（`f23f052`，`2cqsaiyx1`）；3 天比對第 1 天（10-26）：mail_sync_state 6／6、mail_ingestion 8／8 相同，信件來源 opportunities 0 差異；第 2–3 天未跑。信件 step 耗時已量（最長 linkedin 6.4 秒）；Resend 狀態碼沒有原始紀錄（不記錄、log 只留 1 小時），由結果推論為 200（見步驟 10「10-26 自然執行」） | |
-| 10 摘要與寄送 | 進行中（拆成 10a–10e） | 10a（`51eb12f`，CI run 40193316438 綠）：typecheck、boundaries、build、344 個測試、5 個 mutation、golden `failure_reasons` 21 個；10b（`3add463`、效能修正 `a5b2e6c`）：golden（digest 情境、render 12 例、run_daily 4 例）逐位元組相同、22 個 mutation、replay 測試（相同、竄改、無 digest、inconclusive）、設計審查 9 項已分流；正式副本建摘要 12 秒 | 10a＋10b 已上 shadow（`a5b2e6c`，`8h6bndpwp`，VM `:a5b2e6c`），10-25 副本 replay same；replay 7 天比對、shadow 7 天候選清單比對從 10-26 起算；2026-10-26 依 D15–D17 新增 10b2（帳本）與 10e（共用投影），順序 10b2 → 10c → 10e → 10d；10b2 程式完成待驗收（`7c61740`，CI run 40219932273 web／backend 兩個 job success；本機驗收見 10b2 實作狀態；已上 shadow（`c247200`，`kzojngp21`，VM `:c247200`）；10-26 第一次自然執行：replay 經帳本 same、帳本檢查 0 缺 0 多；其餘 6 天未跑）；10a 缺陷（cryptojobslist 的 `feed_built_at` 讓 detail 被拒）已修（`deabd9e`，CI run 40264261136 web／backend 兩個 job success），已部署（`5knxy7mjg`），10-27 自然執行待查；10c 程式完成待驗收（`48e4684`，CI run 40268230155 web／backend 兩個 job success；與 10a 修正一起已上 shadow（`86b62be`，`5knxy7mjg`，VM 不換），10-27 自然執行待查；本機：typecheck、boundaries、build、34 檔 398 個測試、9 個 mutation、對抗式審查改 3 記 1，見 10c 實作狀態；1d 實寄已跑，Gmail 接受 1／拒收 0，Will 確認收到）；10e 設計已拍板（D18，2026-10-26），拆成 10e1、10e2，未開工；10d 未開始 | |
-| 11 UI、API、demo | 未開始 | | | |
-| 12 反向收斂與演練 | 未開始 | | | |
-| 13 正式切換 | 未開始 | | | |
-| 14 收尾 | 未開始 | | | |
+| 10 摘要與寄送 | 進行中（10a、10e 繼續；10b、10b2、10c 由 10f 刪除；10d 取消，D22） | 10a（`51eb12f`，CI run 40193316438 綠）：typecheck、boundaries、build、344 個測試、5 個 mutation、golden `failure_reasons` 21 個；10b（`3add463`、效能修正 `a5b2e6c`）：golden（digest 情境、render 12 例、run_daily 4 例）逐位元組相同、22 個 mutation、replay 測試（相同、竄改、無 digest、inconclusive）、設計審查 9 項已分流；正式副本建摘要 12 秒 | 10a＋10b 已上 shadow（`a5b2e6c`，`8h6bndpwp`，VM `:a5b2e6c`），10-25 副本 replay same；replay 7 天比對、shadow 7 天候選清單比對從 10-26 起算；2026-10-26 依 D15–D17 新增 10b2（帳本）與 10e（共用投影），順序 10b2 → 10c → 10e → 10d；10b2 程式完成待驗收（`7c61740`，CI run 40219932273 web／backend 兩個 job success；本機驗收見 10b2 實作狀態；已上 shadow（`c247200`，`kzojngp21`，VM `:c247200`）；10-26 第一次自然執行：replay 經帳本 same、帳本檢查 0 缺 0 多；其餘 6 天未跑）；10a 缺陷（cryptojobslist 的 `feed_built_at` 讓 detail 被拒）已修（`deabd9e`，CI run 40264261136 web／backend 兩個 job success），已部署（`5knxy7mjg`），10-27 自然執行待查；10c 程式完成待驗收（`48e4684`，CI run 40268230155 web／backend 兩個 job success；與 10a 修正一起已上 shadow（`86b62be`，`5knxy7mjg`，VM 不換），10-27 自然執行待查；本機：typecheck、boundaries、build、34 檔 398 個測試、9 個 mutation、對抗式審查改 3 記 1，見 10c 實作狀態；1d 實寄已跑，Gmail 接受 1／拒收 0，Will 確認收到）；10d 取消（D22）；10f 程式完成待驗收（分支 `10f`，draft PR #6 疊在 #5 上；CI run `41610601132` web、backend、d1 全過，d1 在真 D1 上套用到 0004；本機 35 檔 401 過；見 10f 實作狀態）；10e 設計已拍板（D18，2026-10-26），拆成 10e1、10e2；10e1 程式完成待驗收（分支 `10e1` 的 `526a1c1`、`f23f2f2`，2026-11-03，本機：typecheck、boundaries、build 0，`pnpm test` 38 檔 447 過、7 skip（審查修正後重跑），10 個 mutation 全紅，設計審查 8 項已分流；真 D1 正式量級已量（改設定 4.5–5.8 秒、一個寫入請求）；CI 過：draft PR #4 run `41584640879`（`0829347`），web、backend、d1 job 全過，d1 對 CI 庫 7 個測試（含新的 `json_each` 與匯入重建）、寫 353 列；見 10e1 實作狀態）；10e2 程式完成待驗收（分支 `10e2`，draft PR #5 疊在 #4 上；CI run `41593863307` web、backend、d1 全過；本機 39 檔 453 過、9 個 mutation 全紅；開工與完成前設計審查、`/code-review` 已分流；真 D1 列讀取量已量（一頁 15,252 列、回饋約 30 列、摘要 19,609 列），量測發現 snapshot 超過 2 MB 會失敗（D22 後不再適用）；真實副本 replay 未跑，見 10e2 實作狀態） | |
+| 11 網頁前端第一版（D22、D23 改寫） | 完成（2026-11-03：PR #7 合進 `dev` `d25d59d`，production `q4mgo3hk2` 讀 shadow D1；寫入開關關閉） | 替身：全套 437 個（430 過、7 skip）、`web-pages` 22、`web-guard` 8；mutation 7 項全紅；`typecheck`、`boundaries`、`build`；CI #7 全綠；preview 未登入 302；production 實際瀏覽 6 種頁面；D13 頁面量測（見步驟 11） | 設定儲存的列數（寫入開關關閉，切換後補量） | 開工設計審查 13、`/code-review` 10、完成前設計審查 7；處置見步驟 11 |
+| 12 反向收斂與演練 | 完成（2026-11-03，分支 `12`） | 替身：`tests/ops.test.ts` 寫回 7 例，mutation 5 項全紅；VM 上用正式副本演練 2 輪（臨時 test D1，已刪）：注入的 7 類變更都寫回、重跑 0 變更、兩輪報告除 `source_health.checked_at` 外相同；切換前的 Python 映像讀寫回的副本並接著寫一筆回饋 | 改過的 `rehearse.sh`（名稱檢查、映像偵測）沒有再跑完整一輪，只在 VM 上單獨驗名稱檢查 | 開工設計審查 9（blocking 3）、`/code-review` 10；處置見步驟 12 |
+| 13 正式切換 | 完成（2026-11-06 切換，2026-11-15 驗收全過：自然排程 11-06 到 11-13、網頁回饋寫入、Will 網頁確認） | 匯入 25 表 same、import ok；Vercel `jzp0qoy8t` 讀正式 D1、`WEB_WRITES=on`；VM Compose 停止 | | |
+| 14 收尾 | 進行中：第一批（刪除舊系統、文件改寫、`SCHEDULED` 退場）在分支 `step-14` | `pnpm typecheck`、`boundaries`、`build` 過，420 測試過 6 skip；殘留檢查 0 不允許；設計審查 9 項已分流 | | |

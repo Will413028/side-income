@@ -1,107 +1,75 @@
 # Freelance Agent
 
-把多平台兼職集中起來，減少逐站搜尋。主流程：**收集 → 篩選／分組 → 收藏或略過 → 每日摘要 → 回原平台查看**。
+把多平台兼職集中到一份清單，減少逐站搜尋。主流程：**每日收集 → 依個人條件評估與排序 → 收藏或略過 → 回原平台查看**。
 
-預設單個職缺每週工時上限 30 小時，可調整或取消；未知資格保持未知。同職缺不同通知內容並存、標示差異，不用轉寄時間推定最新版本。新收案不建提案、不啟動 AI、不代為應徵；歷史資料保留。
+- 預設單個職缺每週工時上限 30 小時、固定專案最低預算 TWD 3,000，都可在設定頁調整。
+- 工時、報酬、地區資格、截止時間不明時保留為未知，標成待確認；remote 不代表全球都能承接。
+- 不建提案、不代為應徵、不寄任何信。每日摘要信已停用（遷移計畫決定 D22），程式裡沒有寄信功能。
+- 舊系統的人工投案、客戶／聯絡人、提案模板與草稿、外部送出不帶進新系統（自建計畫 D10）。
 
-目前已部署探索、人工投案、客戶／聯絡人、提案模板與草稿版本、站內跟進工作台；Email／Freelancer 外部送出通道尚未啟用。完整功能與入口見[目前功能說明](docs/features.md)，發布狀態以 [implementation-plan](docs/implementation-plan.md) 為準。原私人投案表（私人封存 repo 的 `docs/implementation-history.md`）保留為備援。
+功能與入口見[功能說明](docs/features.md)，文件分類見[文件入口](docs/README.md)。
 
-完整文件分類見[文件入口](docs/README.md)。
+## 架構
 
-## 架構與現況
+程式都在 `web/`（只有兩個渲染小服務在外面，各自一個映像：瀏覽器層的 `browser/`，計畫步驟 8d；隱身瀏覽器層的 `stealth/`，Python，機會類型計畫步驟 6c-2），是一個 Next.js 專案加 Postgres，以 Docker Compose 跑在自建 VM，只經 Tailscale 連線（[自建計畫](docs/plans/2026-11-15-self-hosted-rebuild.md)）。這是正式系統（計畫步驟 10 已切換）。先前的 Vercel 部署與 Cloudflare D1 已退役，來源 commit `ce1254d`；它的程式已從 `dev` 刪除（計畫 D23），要查用 `git show ce1254d:<路徑>`。
 
-Docker Compose＋Huey＋SQLite；FastAPI／Pydantic 定義 API，OpenAPI 產生前端型別。Next.js 只負責畫面與同源 proxy。API 與 worker 共用可安裝 Python 套件及同一 backend image。
+- **資料**：Postgres，結構在 `web/src/db/pg/schema.ts`，migration 在 `web/drizzle-pg/`。
+- **每日收案**：VM 上的 systemd timer 跑 `web/scripts/daily.ts`（`deploy/systemd/`）；同一個台灣日期只執行一次，中斷的執行下次接著做完。
+- **來源**：公開 API／RSS／頁面；新系統已接的來源見 `web/src/modules/sources/catalog.ts`，逐站狀態見[平台接通主表](docs/platform-connectivity.md)。
+- **網頁**：`/` 清單、`/jobs/[id]` 詳情與收藏／略過、`/sources` 來源狀態、`/settings` 篩選設定、`/healthz` 健康檢查。
 
 ```text
-frontend/src/              app、features、shared
-backend/src/freelance/
-  bootstrap/               API／CLI／Huey 組裝與設定
-  modules/collection/      來源解析、增量同步與內容版本
-  modules/discovery/       資格、分組、排序與投影
-  modules/preferences/     個人設定、收藏與略過
-  modules/notifications/   每日用例、摘要與寄送狀態
-  modules/applications/    本人填寫的投案、跟進與稽核事件
-  modules/relationships/   客戶、聯絡人與歷史關聯
-  modules/proposals/       人工模板與不可覆寫的草稿版本
-  modules/submissions/     精確核准、送出及核對證據
-  platform/                SQLite 交易與打包 schema
-  legacy/                  歷史提案、AI、PostgreSQL 相容
-backend/tests/             按功能分組；fixtures 共用資料
-contracts/                生成 OpenAPI／Web 型別
-scripts/                  邊界、套件與容器驗證
-deploy/                   Dockerfiles 與 Compose
+web/
+  src/app/                 頁面與 route：/、/jobs/[id]、/sources、/settings、/healthz
+  src/services/            組合多個模組的用例：收案、每日執行、頁面資料
+  src/modules/
+    listings/              職缺的輸入契約、身分 (source, external_id) 與收案寫入
+    sources/               來源目錄與各來源 connector（每個來源一個目錄，fixture 在旁邊）
+    evaluation/            資格判定、推薦與排序
+    review/                收藏、略過等回饋與篩選設定的寫入
+    runs/                  每日執行與每個來源的執行紀錄
+  src/db/pg/               Postgres client、schema、migration 套用
+  src/platform/            分層讀取（fetch/）、頁面錯誤型別
+  scripts/                 daily、run-source、migrate-pg
+  drizzle-pg/              migration SQL
+  tests/                   頁面與 Postgres 的整合測試
+deploy/                    VM 的 compose、映像、部署腳本與 systemd 單元
+docs/                      設計、功能、操作、平台狀態、計畫與 ADR
 ```
 
-本輪重構進度、RED／GREEN 證據及**實際部署版本**以 [implementation-plan](docs/implementation-plan.md) 為準；程式碼完成不代表正式切換。Web 仍以本機使用為範圍；來源狀態見 [平台接通清單](docs/platform-connectivity.md)，不把局部讀取宣稱成全平台覆蓋。
+模組之間只能經對方的 `public.ts` 引用；邊界由 `pnpm boundaries`（dependency-cruiser）檢查。設計與資料邊界見[設計](docs/design.md)。
 
 ## 本機開發
 
-在專案根目錄：
+需要 Node.js 24 與 pnpm（版本由 `web/package.json` 的 `packageManager` 指定）。
 
 ```bash
-uv sync --project backend --locked
-cd frontend
+cd web
 pnpm install --frozen-lockfile
+pnpm test
 ```
 
-回到專案根目錄啟動合成 Demo（不讀憑證、不接來源、不寄信）：
+`pnpm test` 用行程內的 PGlite 測 Postgres 程式，不需要資料庫、憑證或網路帳號。
 
-```bash
-backend/.venv/bin/python -m freelance.bootstrap.api --mode demo
-```
-
-另一終端在 `frontend` 執行 `pnpm run build`、`pnpm start`，開啟 http://127.0.0.1:3327。API 使用 127.0.0.1:8327。
-
-使用既有 SQLite 前先備份、顯式 migrate，再啟動 persistent API：
-
-```bash
-backend/.venv/bin/python -m freelance.bootstrap.store --migrate --database /absolute/path/cases.sqlite3
-backend/.venv/bin/python -m freelance.bootstrap.api --mode sqlite --database /absolute/path/cases.sqlite3
-backend/.venv/bin/python -m freelance.bootstrap.cli --database /absolute/path/cases.sqlite3 list
-```
-
-API 不收信、不寄信、不啟動排程。`--container` 僅用於隔離容器網路，Compose 不公開 API port。UI 只發布到主機 loopback。
-
-## 排程與資料
-
-Huey consumer 同時執行 scheduler 與單一 worker；使用檔案鎖阻擋同 queue 的第二個 consumer。09:00 後每分鐘檢查當天，重啟可補當天，跨日不補寄。已有任何 daily run 就不重跑；中斷留下的 running、attempted／unknown 須人工核對。
-
-產品資料與 queue 使用分開的持久化 SQLite 檔案，不宣稱跨庫原子交易。產品 daily run／outbox 是權威；queue 只是派送。先持久化 attempt 再送信，unknown 不自動重寄。Compose 的容器 restart 不等於允許重送。
-
-部署、worker 設定格式與回復見 [Compose 操作](docs/compose.md)。正式使用唯一 Compose worker；切換先停本專案 writers、備份並驗遷移，再恢復同版 API／worker 及固定 Web image。
-
-## 接案工作台
-
-`/clients`維護客戶與聯絡人；`/proposals`建立模板與人工草稿、選擇不可覆寫的正文版本；`/submissions`核對收件者／平台案件、帳號、環境與完整正文，再分別核准及要求送出。導航的跟進提醒沿用人工投案日期；收藏、草稿與核准不計為已投案。送出後須明確記錄投案，保留原版本及送出證據，不再次傳送。
-
-預設Email與Freelancer皆未配置；離線Demo不讀憑證、不連外。使用者本輪選擇先完成程式、暫不登入或配置。真正啟用通道需另外完成帳號／環境驗收與private runtime配置，操作及回復見[Compose](docs/compose.md)；設計見[接案工作台契約](docs/design.md#接案工作台契約)。
+`pnpm dev` 會在 `http://127.0.0.1:3347` 啟動網頁，但頁面需要 `DATABASE_URL` 指向一個 Postgres；目前沒有離線示範模式。資料庫容器只在 CI 或 VM 上跑，不在開發機上起。
 
 ## 驗證
 
-在 repo 根目錄（全為合成資料，歷史 PostgreSQL 整合需專用 DSN）：
+在 `web/` 執行，與 CI（`.github/workflows/ci.yml`）相同：
 
 ```bash
-FREELANCE_TEST_DSN='' backend/.venv/bin/python -B -m unittest discover -s backend/tests -q
-backend/.venv/bin/python scripts/check_boundaries.py
-backend/.venv/bin/python -m freelance.bootstrap.export --check --output contracts/openapi.json
-uv build --project backend --out-dir /tmp/freelance-wheels
+pnpm check   # typecheck、boundaries、db:check（Postgres）、test、deploy/check-compose.mjs、deploy/test-deploy.mjs、browser/ 與 stealth/ 的契約測試（stealth 需要 python3）
+pnpm build
 ```
 
-將 wheel 安裝到獨立 venv，再用該 interpreter 執行 `scripts/test_installed.py`；此檢查從 repo 外驗 schema、SQLite 與 Demo，不靠 PYTHONPATH。`uv pip check --python backend/.venv/bin/python` 檢查依賴。
+CI 另外對真的 Postgres 18 重跑 Postgres 測試（`TEST_PG_URL`），並建映像；`main` 的映像在全部檢查通過後發佈到 GHCR，VM 每 5 分鐘檢查一次並自動部署（`deploy/auto-deploy.sh`）。部署用 `deploy/deploy.sh`（健康檢查失敗自動回前一版），見 [`deploy/README.md`](deploy/README.md) 與[操作手冊](docs/operations.md)的「自建 VM」。
 
-在 `frontend` 執行：
+測試全部使用合成資料。測試通過不代表可以改正式資料。
 
-```bash
-pnpm run contracts:check
-pnpm run typecheck
-pnpm run build
-pnpm exec next start --hostname 127.0.0.1 --port 3337
-```
+## 部署與操作
 
-另一終端執行 `UI_URL=http://127.0.0.1:3337 node tests/smoke.mjs` 及 `UI_URL=http://127.0.0.1:3337 node tests/manual-application-load.mjs`（手動轉介不依賴探索服務）。Smoke 使用 backend/.venv 與暫存合成 SQLite；PYTHON 可指定已安裝套件的 interpreter。
+VM 的部署、migration 規則與沒有備份時的影響，見[操作手冊](docs/operations.md)。合併 `dev`→`main` 就是正式部署，要先取得授權。
 
-容器驗證先 `docker compose -f deploy/compose.yaml build worker web`，再 `python3 scripts/test_compose.py`。使用獨立 Compose project、專屬 Linux volumes 與 fake sender，結束刪除自己的容器及 volumes；若 3327 已被使用會停止，不關閉既有服務。
+## 文件
 
-[設計](docs/design.md) · [TDD 計畫](docs/implementation-plan.md) · [平台研究](docs/platform-research.md)
-
-第三階段瀏覽器驗證：`UI_URL=http://127.0.0.1:3337 node tests/workbench.mjs`，同樣只用temporary合成庫。可用`PLAYWRIGHT_CHROMIUM_EXECUTABLE`指定已安裝Chrome，以獨立headless profile驗收，不操作登入帳號。資料庫副本升級gate：`backend/.venv/bin/python scripts/test_workbench_upgrade.py --database /absolute/path/snapshot.sqlite3 --previous-source /absolute/path/previous/backend/src`；只改暫存副本，驗兩次升級、舊表指紋及新舊版回讀。
+[功能說明](docs/features.md) · [設計](docs/design.md) · [現況與待辦](docs/implementation-plan.md) · [操作手冊](docs/operations.md) · [平台接通主表](docs/platform-connectivity.md) · [平台研究](docs/platform-research.md) · [自建計畫](docs/plans/2026-11-15-self-hosted-rebuild.md)

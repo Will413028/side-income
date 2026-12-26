@@ -3,35 +3,41 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "packageManager": "pnpm@11.2.2",
   "scripts": {
     "dev": "next dev --hostname 127.0.0.1 --port 3347",
     "build": "next build",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:d1": "vitest run tests/d1-real-product.test.ts tests/d1-real.test.ts",
-    "boundaries": "depcruise src --config .dependency-cruiser.cjs",
-    "db:generate": "drizzle-kit generate",
-    "import-copy": "tsx scripts/import-copy.ts"
+    "boundaries": "depcruise src scripts --config .dependency-cruiser.cjs",
+    "db:generate": "drizzle-kit generate --config drizzle.pg.config.ts",
+    "db:check": "drizzle-kit check --config drizzle.pg.config.ts && drizzle-kit generate --config drizzle.pg.config.ts && test -z \"$(git status --porcelain -- drizzle-pg)\"",
+    "check": "pnpm typecheck && pnpm boundaries && pnpm db:check && pnpm test && node ../deploy/check-compose.mjs && node ../deploy/check-migrations.mjs && node --test ../deploy/test-deploy.mjs ../deploy/test-auto-deploy.mjs && node --test ../browser/server.test.mjs && python3 -m unittest discover -s ../stealth && node --test ../.githooks/pre-push.test.mjs"
   },
   "dependencies": {
-    "@vercel/functions": "3.10.3",
+    "cheerio": "1.2.0",
     "drizzle-orm": "0.45.4",
+    "htmlparser2": "10.1.0",
+    "impit": "0.14.8",
     "next": "16.3.5",
-    "nodemailer": "10.0.16",
+    "pg": "8.23.1",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "saxes": "6.0.0",
-    "workflow": "5.2.3"
+    "zod": "4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.5.16",
     "@swc/core": "1.15.3",
     "@types/node": "26.5.1",
+    "@types/pg": "8.23.1",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "dependency-cruiser": "18.7.0",
     "drizzle-kit": "0.31.11",
     "tsx": "4.23.15",
     "typescript": "7.0.2",
-    "vitest": "5.0.5"
+    "vitest": "5.0.5",
+    "yaml": "2.9.1"
   }
 }
