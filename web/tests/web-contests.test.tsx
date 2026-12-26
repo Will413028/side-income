@@ -61,6 +61,14 @@ describe("contest tab", () => {
   });
 });
 
+describe("contest card", () => {
+  it("offers skip on the card, returning to the contest list", async () => {
+    const html = renderToStaticMarkup(<ContestList data={await listContests(db, now, "candidates", 1)} />);
+    expect(html).toContain('name="value" value="skipped"');
+    expect(html).toContain('name="back" value="/?type=contest&amp;view=candidates"');
+  });
+});
+
 describe("contest detail and feedback", () => {
   it("shows a contest on the listing route and saves it into the contests' saved view only", async () => {
     const id = await key("soon");

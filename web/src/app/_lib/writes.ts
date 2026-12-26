@@ -82,5 +82,5 @@ function integer(value: string, field: string): number {
 function seeOther(back: string, notice: Notice): Response {
   const url = new URL(back, "http://page.invalid");
   url.searchParams.set("notice", notice);
-  return new Response(null, { status: 303, headers: { ...NO_STORE, location: url.pathname + url.search } });
+  return new Response(null, { status: 303, headers: { ...NO_STORE, location: url.pathname + url.search + url.hash } });
 }
