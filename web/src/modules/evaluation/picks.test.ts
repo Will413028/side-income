@@ -8,7 +8,7 @@ let id = 0;
 const row = (changes: Partial<PickRow> = {}): PickRow => ({
   id: ++id, source: "x", title: "Python API developer", company: null, description: null, kind: "contract", currency: null, budgetMin: null, budgetMax: null,
   location: null, taiwanEligible: null, firstSeenAt: now, fingerprint: `f${id}`, weeklyHours: null, category: "後端／API", categoryScore: 75, hardExcluded: false,
-  confirmedBase: 0, fixedTwdMax: null, publishedAt: now, deadlineAt: null, feedback: "neutral", feedbackAt: null, skipReason: null, ...changes,
+  confirmedBase: 0, fixedTwdMax: null, publishedAt: now, deadlineAt: null, feedback: "neutral", feedbackAt: null, skipReason: null, appliedAt: null, eligible: true, ...changes,
 });
 const picked = (...rows: PickRow[]) => choosePicks(rows, settings, now).picks.map((p) => p.id);
 const acted = (at: string, feedback: "skipped" | "interested" = "skipped") => ({ feedback, feedbackAt: new Date(at) });
@@ -20,6 +20,7 @@ describe("daily picks", () => {
     ["an hourly pay under the floor in another currency", { kind: "hourly", currency: "INR", budgetMin: 750, budgetMax: 1250 }],
     ["a place Taiwan is unlikely to work from", { title: "Python API developer (Remote - Pakistan)" }],
     ["a full-time title", { title: "Python API developer (Full-Time)" }],
+    ["a full-time title open worldwide", { title: "Full-time Python API engineer (Worldwide)" }],
     ["a posting that does not say it is part-time", { kind: null }],
     ["a passed deadline", { deadlineAt: new Date("2026-12-26T00:00:00Z") }],
   ])("leaves out %s", (_, changes) => expect(picked(row(changes))).toEqual([]));
@@ -47,12 +48,28 @@ describe("daily picks", () => {
     expect(choosePicks(after(PICKS), settings, new Date("2026-12-27T16:00:00Z")).picks).toHaveLength(5);
   });
 
+  it("keeps the day's list as the hours pass and jobs age", () => {
+    const at = (iso: string) => new Date(iso);
+    const aging = row({ publishedAt: at("2026-12-25T04:00:00Z") }), rows = [aging, ...Array.from({ length: PICKS }, () => row({ publishedAt: at("2026-12-22T00:00:00Z") }))];
+    const ids = (when: string) => choosePicks(rows, settings, at(when)).picks.map((p) => p.id);
+    expect(ids("2026-12-27T01:00:00Z")).toEqual(ids("2026-12-27T15:00:00Z"));
+  });
+
+  it("does not spend a place on a job that could not be a pick, and leaves out one applied to", () => {
+    const rows = Array.from({ length: PICKS }, () => row());
+    expect(choosePicks([row({ ...acted("2026-12-27T01:00:00Z"), eligible: false }), ...rows], settings, now)).toMatchObject({ handled: 0, picks: { length: PICKS } });
+    expect(picked(row({ appliedAt: new Date("2026-12-20T00:00:00Z") }))).toEqual([]);
+  });
+
   it("gives similar postings one place, and none once one of them was skipped", () => {
     const description = "Competitive pay per accepted task. About the work: we are looking for software engineers with real depth in the field.";
     const one = (field: string, changes: Partial<PickRow> = {}) => row({ title: `AI Software Engineer, ${field}`, description, ...changes });
     expect(picked(one("Physics"), one("Networks"))).toHaveLength(1);
     expect(picked(one("Physics", acted("2026-12-20T00:00:00Z")), one("Networks"))).toEqual([]);
     expect(picked(one("Physics"), row({ title: "AI Data Engineer, Physics", description }))).toHaveLength(2);
+    for (const [a, b] of [["(Remote) Python API developer", "(Remote) Rust API developer"], ["Contract: Python API developer", "Contract: Rust API developer"]]) {
+      expect(picked(row({ title: a, description }), row({ title: b, description })), a).toHaveLength(2);
+    }
     expect(picked(row({ description: "Short" }), row({ description: "Short" }))).toHaveLength(2);
   });
 
@@ -64,6 +81,7 @@ describe("daily picks", () => {
     expect(of(...skip(LEARN_AFTER, { skipReason: "pay" }))).toBe(true);
     expect(of(...skip(LEARN_AFTER, { description: "x".repeat(100) }))).toBe(true);
     expect(of(...skip(LEARN_AFTER), row({ title: "Blockchain developer", ...acted("2026-12-20T00:00:00Z", "interested") }))).toBe(true);
+    expect(picked(...skip(LEARN_AFTER, { title: "Full Stack Blockchain Developer" }), row({ title: "Full Stack Python Developer" }))).toHaveLength(1);
     // The words every pick has are never learned, or a few skips would empty the page.
     expect(picked(...skip(LEARN_AFTER), row())).toHaveLength(1);
   });

@@ -27,7 +27,9 @@ export function Shortcuts() {
   useEffect(() => {
     let sent = false; // a held or repeated key must not post twice while the page is leaving
     const target = location.hash.startsWith("#listing-") ? document.getElementById(location.hash.slice(1)) : null;
-    if (target) titleOf(target)?.focus({ preventScroll: true });
+    // The anchor may be a similar posting folded inside a card: its card is the one to act on.
+    const card = target?.closest("article.job-card");
+    if (card) titleOf(card)?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey || e.repeat || e.isComposing) return;
       if (e.target instanceof HTMLElement && e.target.closest("input, textarea, select")) return;

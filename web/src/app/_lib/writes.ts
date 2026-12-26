@@ -24,23 +24,24 @@ const FEEDBACK: Record<string, { value: FeedbackState; notice: Notice }> = {
   skipped: { value: "skipped", notice: "skipped" }, restore: { value: "neutral", notice: "restored" },
 };
 
-/** A listing in a form or an undo link: its id, the token shown and the state to write. */
-export type Item = { id: number; token: string; state: FeedbackState };
+/** A listing in a form or an undo link: its id, the token shown, the state to write and, for a skip an undo brings back, its reason. */
+export type Item = { id: number; token: string; state: FeedbackState; reason?: (typeof SKIP_REASONS)[number] | null };
 const STATES: Record<string, FeedbackState> = { n: "neutral", i: "interested", s: "skipped" };
 const MAX_ITEMS = 50; // a list page's cards, so a folded group always fits
 
-export const itemText = (i: Item) => `${i.id}.${i.token}.${i.state[0]}`;
+export const itemText = (i: Item) => `${i.id}.${i.token}.${i.state[0]}${i.state === "skipped" && i.reason ? `-${i.reason}` : ""}`;
+const ITEM = new RegExp(`^([1-9][0-9]{0,9})\\.([0-9]{1,9})\\.([nis])(?:(?<=s)-(${SKIP_REASONS.join("|")}))?$`);
 /** The items of an undo link or a form's fields; null when any part is not one. */
 export function itemsOf(texts: readonly string[]): Item[] | null {
-  const items = texts.map((t) => /^([1-9][0-9]{0,9})\.([0-9]{1,9})\.([nis])$/.exec(t));
+  const items = texts.map((t) => ITEM.exec(t));
   if (!items.length || items.length > MAX_ITEMS || items.some((m) => !m) || new Set(items.map((m) => m![1])).size !== items.length) return null;
-  return items.map((m) => ({ id: Number(m![1]), token: m![2], state: STATES[m![3]] }));
+  return items.map((m) => ({ id: Number(m![1]), token: m![2], state: STATES[m![3]], reason: SKIP_REASONS.find((r) => r === m![4]) }));
 }
 
 /** Writes the changes and goes to `to`; the list page there gets what an undo would write back. */
 async function change(deps: WriteDeps, items: Item[], to: string, notice: Notice): Promise<Response> {
   const done = await writeFeedback(deps.db(), items, deps.now());
-  return seeOther(to, notice, notice === "undone" ? [] : done.map((d) => ({ id: d.id, token: String(d.revision), state: d.was })));
+  return seeOther(to, notice, notice === "undone" ? [] : done.map((d) => ({ id: d.id, token: String(d.revision), state: d.was, reason: d.wasReason })));
 }
 
 export async function handleFeedback(request: Request, id: string, deps: WriteDeps): Promise<Response> {
@@ -136,7 +137,13 @@ function seeOther(back: string, notice: Notice, undo: Item[] = []): Response {
   const url = new URL(back, "http://page.invalid");
   url.searchParams.set("notice", notice);
   url.searchParams.delete("undo");
+  url.searchParams.delete("at");
   // Only the list page offers it: a detail page has the opposite button in place.
-  if (undo.length && url.pathname === "/") url.searchParams.set("undo", undo.map(itemText).join("_"));
+  // `at` repeats the card the page opens at: a server never sees the hash, and giving a reason returns there too.
+  if (undo.length && url.pathname === "/") {
+    url.searchParams.set("undo", undo.map(itemText).join("_"));
+    const at = /^#listing-([1-9][0-9]{0,9})$/.exec(url.hash)?.[1];
+    if (at) url.searchParams.set("at", at);
+  }
   return new Response(null, { status: 303, headers: { ...NO_STORE, location: url.pathname + url.search + url.hash } });
 }

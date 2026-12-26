@@ -62,7 +62,7 @@ export function Shell({ active, children }: { active: "jobs" | "contests" | "set
 }
 
 /** The result of the last write. On a list page, `undo` (from the URL) offers to take it back, and to say why after a skip. */
-export function NoticeLine({ notice, undo, back = "/" }: { notice: string | undefined; undo?: string; back?: string }) {
+export function NoticeLine({ notice, undo, at, back = "/" }: { notice: string | undefined; undo?: string; at?: string; back?: string }) {
   const message = notice && Object.hasOwn(NOTICES, notice) ? NOTICES[notice as Notice] : null;
   if (!message) return null;
   const items = undo ? itemsOf(undo.split("_")) : null;
@@ -76,7 +76,7 @@ export function NoticeLine({ notice, undo, back = "/" }: { notice: string | unde
       <button className="outline-button">復原</button>
     </form>
     {notice === "skipped" && <form method="post" action="/feedback/reason" aria-label="略過原因（可不選）">{fields}
-      <input type="hidden" name="back" value={back} />
+      <input type="hidden" name="back" value={at && /^[1-9][0-9]{0,9}$/.test(at) ? `${back}#${cardId({ id: Number(at) })}` : back} />
       <span>原因</span>{SKIP_REASON_LABELS.map(([value, label]) => <button key={value} name="reason" value={value} className="outline-button">{label}</button>)}
     </form>}
   </div>;
@@ -101,6 +101,10 @@ function cardBack(href: (view: PageView, page: number) => string, { view, page }
   if (items.length === 1 && page > 1 && view !== "all") return href(view, page - 1);
   return i + 1 < items.length ? `${href(view, page)}#${cardId(items[i + 1])}` : href(view, page);
 }
+
+/** Where a card's save returns: the next card of the same page. A saved listing stays in the ranked views, so no page empties. */
+const saveBack = (href: (view: PageView, page: number) => string, { view, page }: { view: PageView; page: number }, items: { id: number }[], i: number) =>
+  `${href(view, page)}#${cardId(items[Math.min(i + 1, items.length - 1)])}`;
 
 /** Where a detail page was opened from: the list page (`from`) and where that card's skip returns (`next`). */
 export type Origin = { from?: string; next?: string };
@@ -129,7 +133,7 @@ function Tabs({ view }: { view: PageView }) {
 const KEYS_HINT = <p className="hint keys-hint">鍵盤：J／K 上下移動、Enter 打開、S 收藏、X 略過、U 復原</p>;
 
 /** `folded`: the similar postings under this card. Skipping the card skips them too. */
-function JobCard({ job, href, back, folded = [], children }: { job: JobView; href: string; back: string; folded?: { job: JobView; href: string }[]; children?: React.ReactNode }) {
+function JobCard({ job, href, back, saved, folded = [], children }: { job: JobView; href: string; back: string; /** Where a save returns. */ saved: string; folded?: { job: JobView; href: string }[]; children?: React.ReactNode }) {
   const group = [job, ...folded.map((f) => f.job)], title = jobTitle(job);
   return <article className="job-card" id={cardId(job)}>
     <div className="card-top"><span className="platform">{job.sourceName}</span><span className={"badge " + (job.conflict ? "needs_info" : job.status)}>{statusLabel(job)}</span></div>
@@ -142,7 +146,7 @@ function JobCard({ job, href, back, folded = [], children }: { job: JobView; hre
     <div className="card-meta"><span>{job.category}</span><span>推薦分 {job.score} · {FRESHNESS[job.freshness] ?? job.freshness}</span>
       <span>{job.feedback === "interested" ? "★ 已收藏" : job.skipped ? "已略過" : job.candidate === false ? "非候選" : ""}</span>
       {job.feedback !== "interested" && <div className="card-actions">
-        {!job.skipped && <FeedbackButton job={job} value="interested" label="收藏" primary={false} back={back} title={title} shortcut="s" />}
+        {!job.skipped && <FeedbackButton job={job} value="interested" label="收藏" primary={false} back={saved} title={title} shortcut="s" />}
         {folded.length > 0 ? <form method="post" action="/feedback" data-key="x">
           {group.map((g) => <input key={g.id} type="hidden" name="item" value={itemText({ id: g.id, token: g.token, state: "skipped" })} />)}
           <input type="hidden" name="value" value="skipped" /><input type="hidden" name="back" value={back} />
@@ -177,7 +181,7 @@ export function JobList({ data }: { data: ListView }) {
       {data.jobs.length ? KEYS_HINT : <p className="empty">目前沒有符合這個檢視的職缺。</p>}
       {groups.map(([job, ...rest], i) => {
         const back = cardBack(pageHref, data, heads, i), href = (j: JobView) => detailHref(j, pageHref(data.view, data.page), rest.length ? `${pageHref(data.view, data.page)}#${cardId(j === job ? rest[0] : job)}` : back);
-        return <JobCard key={job.id} job={job} back={back} href={href(job)} folded={rest.map((j) => ({ job: j, href: href(j) }))} />;
+        return <JobCard key={job.id} job={job} back={back} saved={rest.length ? `${pageHref(data.view, data.page)}#${cardId(rest[0])}` : saveBack(pageHref, data, heads, i)} href={href(job)} folded={rest.map((j) => ({ job: j, href: href(j) }))} />;
       })}
       <nav className="pager" aria-label="分頁">
         {data.page > 1 && <a className="outline-button" href={pageHref(data.view, data.page - 1)}>上一頁</a>}
@@ -196,7 +200,7 @@ export function PicksList({ data }: { data: PicksView }) {
     <section className="inbox" aria-label="今日精選">
       <div className="section-heading"><h2>今日精選</h2><span>{total ? `已處理 ${data.handled}／${total}` : ""}</span></div>
       {data.jobs.length ? KEYS_HINT : <p className="empty">{data.handled ? "今天的精選看完了。" : "今天沒有符合精選條件的職缺。"} <a href={pageHref("candidates", 1)}>看其他待看職缺</a></p>}
-      {data.jobs.map((job, i) => { const back = cardBack(pageHref, at, data.jobs, i); return <JobCard key={job.id} job={job} back={back} href={detailHref(job, pageHref("picks", 1), back)}>
+      {data.jobs.map((job, i) => { const back = cardBack(pageHref, at, data.jobs, i); return <JobCard key={job.id} job={job} back={back} saved={back} href={detailHref(job, pageHref("picks", 1), back)}>
         <p className="pick-line"><strong>為什麼適合</strong>{job.why}</p>
         {job.ask && <p className="pick-line"><strong>先確認</strong>{job.ask}</p>}
       </JobCard>; })}
@@ -279,7 +283,7 @@ export function ContestList({ data }: { data: ContestListView }) {
         <div className="card-meta"><span>{c.contest.invite_only === true ? "僅限受邀" : ""}</span>
           <span>{c.feedback === "interested" ? "★ 已收藏" : c.skipped ? "已略過" : c.candidate === false ? "非候選" : ""}</span>
           {c.feedback !== "interested" && <div className="card-actions">
-            {!c.skipped && <FeedbackButton job={c} value="interested" label="收藏" primary={false} back={cardBack(contestHref, data, data.contests, i)} title={c.contest.title} shortcut="s" />}
+            {!c.skipped && <FeedbackButton job={c} value="interested" label="收藏" primary={false} back={saveBack(contestHref, data, data.contests, i)} title={c.contest.title} shortcut="s" />}
             <SkipButton job={c} title={c.contest.title} back={cardBack(contestHref, data, data.contests, i)} />
           </div>}</div>
       </article>)}

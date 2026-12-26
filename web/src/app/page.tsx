@@ -34,7 +34,7 @@ export default async function Page({ searchParams }: { searchParams: Search }) {
   const one = (value: string | string[] | undefined) => (typeof value === "string" ? value : undefined);
   return <Shell active={ACTIVE[type]}>
     <StaleLine stale={stale} />
-    <NoticeLine notice={one(params.notice)} undo={one(params.undo)} back={(type === "job" ? pageHref : contestHref)(view, page)} />
+    <NoticeLine notice={one(params.notice)} undo={one(params.undo)} at={one(params.at)} back={(type === "job" ? pageHref : contestHref)(view, page)} />
     {list}
   </Shell>;
 }

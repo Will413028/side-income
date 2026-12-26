@@ -5,7 +5,7 @@ import type { PgDb } from "@/db/pg/client";
 import { listingFeedback, listingFeedbackEvents } from "@/db/pg/schema";
 import { readSettings } from "@/modules/evaluation/public";
 import { intakeListings, listingBy } from "@/modules/listings/public";
-import { setFeedback } from "@/modules/review/public";
+import { saveApplication, setFeedback } from "@/modules/review/public";
 import { NotFound } from "@/platform/errors";
 import { listApplied, listingDetail, listJobs, listPicks, listQuery, PAGE_SIZE, settingsPage } from "@/services/pages";
 import { handleApplication, handleFeedback, handleFeedbackItems, handleSettings, handleSkipReason, type WriteDeps } from "@/app/_lib/writes";
@@ -296,7 +296,7 @@ describe("markup", () => {
     const field = (name: string) => card.match(new RegExp(`name="${name}" value="([^"]*)"`))![1].replaceAll("&amp;", "&");
     expect(html).toContain(`id="listing-${second.id}"`);
     const res = await handleFeedback(form(`/jobs/${first.id}/feedback`, ["token", "value", "back"].map((n) => [n, field(n)])), String(first.id), deps());
-    expect([res.status, res.headers.get("location")]).toEqual([303, `/?view=candidates&notice=skipped&undo=${first.id}.1.n#listing-${second.id}`]);
+    expect([res.status, res.headers.get("location")]).toEqual([303, `/?view=candidates&notice=skipped&undo=${first.id}.1.n&at=${second.id}#listing-${second.id}`]);
     expect((await listJobs(db, now, "candidates", 1)).jobs.map((j) => j.id)).not.toContain(first.id);
     const skipped = renderToStaticMarkup(<JobList data={await listJobs(db, now, "skipped", 1)} />);
     expect(skipped).toContain('name="value" value="restore"');
@@ -328,7 +328,7 @@ describe("markup", () => {
     expect(unescape(html)).toContain(`href="/?view=candidates&page=2#listing-${jobs[0].id}"`);
     // A saved skip goes on to the next card; a refused one (the token is now stale) returns to the listing.
     const skip = () => handleFeedback(form(`/jobs/${jobs[0].id}/feedback`, ["token", "value", "back", "next"].map((n) => [n, field(html, "skipped", n)!])), String(jobs[0].id), deps());
-    expect((await skip()).headers.get("location")).toBe(`/?view=candidates&page=2&notice=skipped&undo=${jobs[0].id}.1.n#listing-${jobs[1].id}`);
+    expect((await skip()).headers.get("location")).toBe(`/?view=candidates&page=2&notice=skipped&undo=${jobs[0].id}.1.n&at=${jobs[1].id}#listing-${jobs[1].id}`);
     const refused = await skip();
     expect(refused.status).toBe(409);
     expect(unescape(await refused.text())).toContain(`href="${href}"`);
@@ -370,7 +370,7 @@ describe("picks, undo, reasons and applications", () => {
   const unescape = (s: string) => s.replaceAll("&amp;", "&");
   const fieldsOf = (html: string): [string, string][] => [...html.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)"/g)].map((m) => [m[1], unescape(m[2])]);
   const forms = (html: string) => html.match(/<form.*?<\/form>/g) ?? [];
-  const landing = (res: Response) => { const u = new URL(res.headers.get("location")!, "http://x"); return { notice: u.searchParams.get("notice")!, undo: u.searchParams.get("undo") ?? undefined, back: "/?view=candidates" }; };
+  const landing = (res: Response) => { const u = new URL(res.headers.get("location")!, "http://x"); return { notice: u.searchParams.get("notice")!, undo: u.searchParams.get("undo") ?? undefined, at: u.searchParams.get("at") ?? undefined, back: "/?view=candidates" }; };
   const rowOf = async (id: number) => (await db.select().from(listingFeedback).where(eq(listingFeedback.listingId, id)))[0];
 
   it("shows today's picks with a reason and a question, and counts the ones handled", async () => {
@@ -398,6 +398,25 @@ describe("picks, undo, reasons and applications", () => {
     expect(await rowOf(id)).toMatchObject({ state: "interested", revision: 3, skipReason: null });
     expect((await handleFeedbackItems(form("/feedback", fieldsOf(undo!)), deps())).status).toBe(409);
     expect((await handleSkipReason(form("/feedback/reason", [...fieldsOf(reason!), ["reason", "pay"]]), deps())).status).toBe(409);
+  });
+
+  it("returns to the same card after a reason, and an undone restore brings the reason back", async () => {
+    const id = Number(await key("c000")), next = await key("c001");
+    const post = (token: string, value: string) => handleFeedback(form(`/jobs/${id}/feedback`, [["token", token], ["value", value], ["back", `/?view=candidates#listing-${next}`]]), String(id), deps());
+    const reason = forms(renderToStaticMarkup(<NoticeLine {...landing(await post("0", "skipped"))} />))[1]!;
+    const reasoned = await handleSkipReason(form("/feedback/reason", [...fieldsOf(reason), ["reason", "field"]]), deps());
+    expect(new URL(reasoned.headers.get("location")!, "http://x").hash).toBe(`#listing-${next}`);
+    const undo = forms(renderToStaticMarkup(<NoticeLine {...landing(await post("1", "restore"))} />))[0]!;
+    expect((await rowOf(id)).skipReason).toBeNull();
+    await handleFeedbackItems(form("/feedback", fieldsOf(undo)), deps());
+    expect(await rowOf(id)).toMatchObject({ state: "skipped", skipReason: "field" });
+  });
+
+  it("saves from the only card of a later page without leaving that page", async () => {
+    const page = await listJobs(db, now, "candidates", 1), only = page.jobs.filter((j) => j.feedback === "neutral").slice(0, 1);
+    const html = renderToStaticMarkup(<JobList data={{ ...page, page: 2, jobs: only }} />);
+    const back = (value: string) => new Map(fieldsOf(forms(html).find((f) => f.includes(`name="value" value="${value}"`))!)).get("back");
+    expect([back("interested"), back("skipped")]).toEqual([`/?view=candidates&page=2#listing-${only[0].id}`, "/?view=candidates"]);
   });
 
   it("folds similar postings into one card and skips them together, all or none", async () => {
@@ -446,10 +465,14 @@ describe("picks, undo, reasons and applications", () => {
     expect(html).toContain("投遞 8 天沒有回音");
     expect(html).not.toContain("<b>");
     expect((await save("0", "closed", today)).status).toBe(409);
-    expect((await save("1", "interviewing", "2026-10-01")).status).toBe(303);
+    const first = String((await listApplied(db, now)).items[0].application.revision);
+    expect((await save(first, "interviewing", "2026-10-01")).status).toBe(303);
     expect((await listApplied(db, now)).items[0].application.waiting).toBeNull();
-    expect((await send([["revision", "2"], ["action", "remove"]])).status).toBe(303);
+    expect((await send([["revision", String(Number(first) + 1)], ["action", "remove"]])).status).toBe(303);
     expect((await listApplied(db, now)).items).toEqual([]);
+    // A record made after the removal is not the one an older page holds.
+    await saveApplication(db, Number(id), 0, { status: "applied", appliedOn: today, note: "" }, new Date(now.getTime() + 60_000));
+    for (const old of [first, String(Number(first) + 1)]) expect((await send([["revision", old], ["action", "remove"]])).status).toBe(409);
     expect((await rowOf(Number(id))).state).toBe("interested");
   });
 });

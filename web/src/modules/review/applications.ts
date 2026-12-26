@@ -37,7 +37,10 @@ const columns = { status: listingApplications.status, appliedOn: listingApplicat
 
 /** Saves the application of one job at the revision the page showed (0: none yet). */
 export async function saveApplication(db: PgDb, id: number, revision: number, given: { status: string; appliedOn: string; note: string }, now = new Date()): Promise<void> {
-  const values = { ...validApplication(given, now), revision: revision + 1, updatedAt: now };
+  // A first record starts at the time in seconds, not at 1: one saved after a removal never gets a revision
+  // that a page still showing the removed one holds.
+  const values = { ...validApplication(given, now), revision: revision === 0 ? Math.floor(now.getTime() / 1000) : revision + 1, updatedAt: now };
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision >= 2 ** 31 - 1) throw new Conflict(STALE_APPLICATION);
   await db.transaction(async (tx) => {
     // The same lock as feedback: retention skips a locked listing, so it cannot delete one being recorded.
     const [job] = await tx.select({ id: listings.id }).from(listings).where(and(eq(listings.id, id), eq(listings.opportunityType, "job"))).for("update");
@@ -50,6 +53,7 @@ export async function saveApplication(db: PgDb, id: number, revision: number, gi
 
 /** Removes a record made by mistake; the listing and its feedback stay. */
 export async function removeApplication(db: PgDb, id: number, revision: number): Promise<void> {
+  if (!Number.isSafeInteger(revision) || revision < 0 || revision >= 2 ** 31) throw new Conflict(STALE_APPLICATION);
   const gone = await db.delete(listingApplications).where(and(eq(listingApplications.listingId, id), eq(listingApplications.revision, revision))).returning({ id: listingApplications.listingId });
   if (!gone.length) throw new Conflict(STALE_APPLICATION);
 }
