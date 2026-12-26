@@ -283,6 +283,33 @@ describe("markup", () => {
     }
   });
 
+  it("skips a listing from its card and returns to the same list page, at the next card", async () => {
+    const page = await listJobs(db, now, "candidates", 1);
+    page.jobs = page.jobs.filter((j) => j.feedback === "neutral"); // a saved card has no skip
+    const [first, second] = page.jobs;
+    const html = renderToStaticMarkup(<JobList data={page} />);
+    // A form inside a link is invalid HTML: the button would open the listing instead.
+    for (const link of html.match(/<a [^>]*>.*?<\/a>/g)!) expect(link).not.toContain("<form");
+    const card = html.match(/<form.*?<\/form>/g)![0];
+    expect(card).toContain(`action="/jobs/${first.id}/feedback"`);
+    const field = (name: string) => card.match(new RegExp(`name="${name}" value="([^"]*)"`))![1].replaceAll("&amp;", "&");
+    expect(html).toContain(`id="listing-${second.id}"`);
+    const res = await handleFeedback(form(`/jobs/${first.id}/feedback`, ["token", "value", "back"].map((n) => [n, field(n)])), String(first.id), deps());
+    expect([res.status, res.headers.get("location")]).toEqual([303, `/?view=candidates&notice=skipped#listing-${second.id}`]);
+    expect((await listJobs(db, now, "candidates", 1)).jobs.map((j) => j.id)).not.toContain(first.id);
+    const skipped = renderToStaticMarkup(<JobList data={await listJobs(db, now, "skipped", 1)} />);
+    expect(skipped).toContain('name="value" value="restore"');
+  });
+
+  it("returns to the page before when the only card of a later page is skipped, and offers no skip on a saved card", async () => {
+    const data = await listJobs(db, now, "candidates", 1);
+    const last = renderToStaticMarkup(<JobList data={{ ...data, page: 2, jobs: data.jobs.filter((j) => j.feedback === "neutral").slice(0, 1) }} />);
+    expect(last).toContain('name="back" value="/?view=candidates"');
+    const saved = await listJobs(db, now, "saved", 1);
+    expect(saved.jobs).toHaveLength(1);
+    expect(renderToStaticMarkup(<JobList data={saved} />)).not.toContain("<form");
+  });
+
   it("shows the source's catalog label, not its name", async () => {
     expect((await jobDetail(db, now, await key("c000"))).sourceName).toBe("Jobicy");
   });
