@@ -8,7 +8,7 @@
 // rest of a script read from stdin; the failure and rollback scenarios run that way too.
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, readFileSync, chmodSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, chmodSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,9 +18,12 @@ const script = fileURLToPath(new URL("./deploy.sh", import.meta.url));
 const dirs = [];
 after(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
 
-function setup() {
+function setup({ stealth = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "deploy-test-"));
   dirs.push(dir);
+  // The target commit's files, as far as deploy.sh looks at them (the stub git checkout moves none).
+  mkdirSync(join(dir, "deploy"));
+  if (stealth) writeFileSync(join(dir, "deploy", "stealth.Dockerfile"), "");
   const envFile = join(dir, "compose.env");
   const calls = join(dir, "calls.log");
   const head = join(dir, "head");
@@ -70,8 +73,8 @@ exit 0
   return { dir, envFile, calls, head };
 }
 
-function run(extraEnv = {}, target = "new5678full", { scriptOnStdin = false } = {}) {
-  const ctx = setup();
+function run(extraEnv = {}, target = "new5678full", { scriptOnStdin = false, stealth = true } = {}) {
+  const ctx = setup({ stealth });
   const args = scriptOnStdin ? ["-s", target] : [script, target];
   const r = spawnSync("bash", args, {
     input: scriptOnStdin ? readFileSync(script, "utf8") : undefined,
@@ -126,6 +129,12 @@ test("images already on the host are not pulled, so a rollback needs no registry
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.calls, / pull /);
   assert.match(r.env, /^APP_IMAGE=side-income-web:new5678$/m);
+});
+
+test("a target commit without the stealth tier deploys without its image (rollback to an older sha)", () => {
+  const r = run({}, undefined, { stealth: false });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.calls, /stealth/);
 });
 
 test("a branch name deploys the fetched origin branch", () => {

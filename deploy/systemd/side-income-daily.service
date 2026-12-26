@@ -13,6 +13,8 @@ WorkingDirectory=/opt/side-income
 # Tells when the automatic deploys stopped checking for new commits; "-": never in the way of the run.
 EnvironmentFile=-/etc/side-income/deploy.env
 ExecStartPre=-/opt/side-income/deploy/auto-deploy.sh check-stale
+# A deploy still running finishes first (deploy.sh holds this lock); after 15 minutes the run goes ahead.
+ExecStartPre=-/usr/bin/flock --wait 900 /etc/side-income/compose.env.lock true
 # The browser tier (plan step 8d) for the run; "-": if it cannot start (e.g. its image is missing) the run
 # still goes ahead and only the browser-tier sources fail. Both render tiers are removed after the run
 # whatever its outcome, so Chromium holds no memory between runs (deploy/check-compose.mjs keeps the pair).

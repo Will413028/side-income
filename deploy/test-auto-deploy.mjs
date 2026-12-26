@@ -23,7 +23,8 @@ function setup() {
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.trim();
   };
-  const commit = () => { git(origin, "commit", "-q", "--allow-empty", "-m", "c"); return git(origin, "rev-parse", "HEAD"); };
+  let n = 0; // a message of its own: two equal commits within a second would share a sha
+  const commit = () => { git(origin, "commit", "-q", "--allow-empty", "-m", `c${++n}`); return git(origin, "rev-parse", "HEAD"); };
   mkdirSync(origin);
   git(origin, "init", "-q", "-b", "main");
   mkdirSync(join(origin, "deploy", "systemd"), { recursive: true });
@@ -43,14 +44,16 @@ case "$1 $2" in
   "image ls") printf '%s\\n' $FAKE_IMAGES ;;
 esac`);
   stub("systemctl", 'echo "${FAKE_DAILY:-inactive}"');
-  stub("notify", `echo "$1" >> "${at("notes.log")}"`);
+  stub("timeout", 'shift; exec "$@"');
+  stub("notify", `[[ -z "$FAKE_NOTIFY_FAIL" ]] && echo "$1" >> "${at("notes.log")}"`);
   stub("deploy", `echo "$1" >> "${at("deploys.log")}"
 [[ -n "$FAKE_STATUS" ]] && exit "$FAKE_STATUS"
+[[ -n "$FAKE_KILL" ]] && kill -9 "$PPID"
 echo "APP_IMAGE=side-income-web:\${1:0:7}" > "${at("env")}"`);
   const lines = (name) => (existsSync(at(name)) ? readFileSync(at(name), "utf8").trim().split("\n") : []);
   const run = (env = {}, ...args) => {
     const r = spawnSync("bash", [script, ...args], { encoding: "utf8", timeout: 20_000, env: {
-      ...cleanEnv, REPO: repo, ENV_FILE: at("env"), STATE_DIR: at("state"), UNIT_DIR: at("units"), DOCKER: at("docker"), SYSTEMCTL: at("systemctl"),
+      ...cleanEnv, REPO: repo, ENV_FILE: at("env"), STATE_DIR: at("state"), UNIT_DIR: at("units"), DOCKER: at("docker"), SYSTEMCTL: at("systemctl"), TIMEOUT: at("timeout"),
       DEPLOY: at("deploy"), NOTIFY_COMMAND: at("notify"), CLOCK: "1400", NOW: "100000", ...env } });
     return { status: r.status, stderr: r.stderr, deploys: lines("deploys.log"), notes: lines("notes.log"), docker: lines("docker.log") };
   };
@@ -101,7 +104,6 @@ test("refuses a main that does not contain what runs, and says so once", () => {
   t.run();
   t.git(t.origin, "reset", "-q", "--hard", t.old);
   t.commit(); // same parent as `ahead`, so not a descendant
-  t.git(t.origin, "commit", "-q", "--allow-empty", "-m", "other");
   t.run();
   const r = t.run();
   assert.deepEqual(r.deploys, [ahead]);
@@ -115,11 +117,49 @@ test("waits near the scheduled runs and while the daily run is active", () => {
   assert.deepEqual(t.run({ CLOCK: "0008", FAKE_DAILY: "failed" }).deploys, [sha]);
 });
 
-test("tells once when CI publishes nothing for an hour", () => {
+for (const [what, env] of [["CI publishes nothing", { FAKE_NO_IMAGE: "1" }], ["the pull keeps failing", { FAKE_STATUS: "75" }]]) test(`tells once when ${what} for two hours`, () => {
   const t = setup();
   t.commit();
-  for (const NOW of ["100000", "103000"]) assert.deepEqual(t.run({ FAKE_NO_IMAGE: "1", NOW }).notes, []);
-  for (const NOW of ["103700", "104000"]) assert.equal(t.run({ FAKE_NO_IMAGE: "1", NOW }).notes.length, 1);
+  for (const NOW of ["100000", "107000"]) assert.deepEqual(t.run({ ...env, NOW }).notes, []);
+  for (const NOW of ["107300", "107600"]) assert.equal(t.run({ ...env, NOW }).notes.length, 1);
+});
+
+test("tells about a deploy that was cut off, and leaves the commit to a person", () => {
+  const t = setup(), sha = t.commit();
+  t.run({ FAKE_KILL: "1" });
+  t.run();
+  const r = t.run();
+  assert.deepEqual(r.deploys, [sha]);
+  assert.equal(r.notes.length, 1);
+  assert.match(r.notes[0], /中斷/);
+});
+
+test("leaves a migration that removes something to a person, and says so once", () => {
+  const t = setup();
+  mkdirSync(join(t.origin, "web", "drizzle-pg"), { recursive: true });
+  writeFileSync(join(t.origin, "web", "drizzle-pg", "0009.sql"), "-- contract: unused since abc\nALTER TABLE x DROP COLUMN y;\n");
+  t.git(t.origin, "add", ".");
+  t.commit();
+  t.run();
+  const r = t.run();
+  assert.deepEqual(r.deploys, []);
+  assert.equal(r.notes.length, 1);
+});
+
+test("a message that was not delivered is sent by a later run", () => {
+  const t = setup();
+  t.commit();
+  assert.deepEqual(t.run({ FAKE_STATUS: "1", FAKE_NOTIFY_FAIL: "1" }).notes, []);
+  assert.equal(t.run().notes.length, 1);
+  assert.equal(t.run().notes.length, 1);
+});
+
+test("a run that ends in an error is not a check, so check-stale tells", () => {
+  const t = setup();
+  t.run();
+  writeFileSync(join(t.dir, "env"), "APP_IMAGE=side-income-web:local\n");
+  assert.notEqual(t.run({ NOW: "107300" }).status, 0);
+  assert.equal(t.run({ NOW: "107400" }, "check-stale").notes.length, 1);
 });
 
 test("removes this project's older images, keeping the running ones and the rollback target", () => {

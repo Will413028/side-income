@@ -71,7 +71,10 @@ image="side-income-web:$commit"
 log "previous $prev_image ($prev_commit), new $image"
 restore_checkout() { "$GIT" checkout --quiet --detach "$prev_commit"; }
 
-for suffix in "" -browser -stealth; do
+suffixes=("" -browser)
+# A commit before opportunity types step 6c-2 has no stealth tier (a rollback to an older sha).
+[[ ! -f deploy/stealth.Dockerfile ]] || suffixes+=(-stealth)
+for suffix in "${suffixes[@]}"; do
   "$DOCKER" image inspect "$image$suffix" >/dev/null 2>&1 && continue
   if ! "$DOCKER" pull --quiet "$REGISTRY:$sha$suffix" >&2 || ! "$DOCKER" tag "$REGISTRY:$sha$suffix" "$image$suffix"; then
     log "no image $REGISTRY:$sha$suffix; nothing changed"; restore_checkout; exit 75
