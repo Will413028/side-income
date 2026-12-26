@@ -1,6 +1,7 @@
 import type { View } from "@/modules/evaluation/public";
 import type { ContestFields, ContestListView, ContestView, JobFields, JobView, ListView, Plain, SettingsView, SourcesView, StaleRun } from "@/services/pages";
 import { LIST_BUDGET_MS, STALE_RUN_HOURS } from "@/services/pages";
+import { safePath } from "./guard";
 import { NOTICES, type Notice } from "./writes";
 
 // The pages' markup (plan step 11), synchronous and props-only so tests can render it with
@@ -82,6 +83,23 @@ function cardBack(href: (view: View, page: number) => string, { view, page }: { 
   return i + 1 < items.length ? `${href(view, page)}#${cardId(items[i + 1])}` : href(view, page);
 }
 
+/** Where a detail page was opened from: the list page (`from`) and where that card's skip returns (`next`). */
+export type Origin = { from?: string; next?: string };
+
+const detailHref = (item: { id: number }, from: string, next: string) =>
+  `/jobs/${encodeURIComponent(item.id)}?from=${encodeURIComponent(from)}&next=${encodeURIComponent(next)}`;
+
+/**
+ * The places a detail page goes: `self` after a save (it keeps the origin), `next` after a skip, `list` for the
+ * link back, at the listing's own card. The origin is text from the URL: anything but a list page of this site
+ * is replaced.
+ */
+function detailPlaces(item: { id: number }, origin: Origin, fallback: string) {
+  const listPage = (path: string | undefined, other: string) => (path?.startsWith("/?") && safePath(path) === path ? path : other);
+  const from = listPage(origin.from, fallback), next = listPage(origin.next, from);
+  return { self: detailHref(item, from, next), next, list: `${from.split("#")[0]}#${cardId(item)}` };
+}
+
 export function JobList({ data }: { data: ListView }) {
   return <>
     <section className="intro"><div><p className="eyebrow">YOUR NEXT OPPORTUNITY</p><h1>值得看的兼職，集中在這裡。</h1>
@@ -93,7 +111,7 @@ export function JobList({ data }: { data: ListView }) {
       {!data.jobs.length && <p className="empty">目前沒有符合這個檢視的職缺。</p>}
       {data.jobs.map((job, i) => <article className="job-card" key={job.id} id={cardId(job)}>
         <div className="card-top"><span className="platform">{job.sourceName}</span><span className={"badge " + (job.conflict ? "needs_info" : job.status)}>{statusLabel(job)}</span></div>
-        <h3><a href={`/jobs/${encodeURIComponent(job.id)}`}>{text(job.job, "title") ?? "（無職稱）"}</a></h3>
+        <h3><a href={detailHref(job, pageHref(data.view, data.page), cardBack(pageHref, data, data.jobs, i))}>{text(job.job, "title") ?? "（無職稱）"}</a></h3>
         <p>{text(job.job, "company") ?? "公司未提供"} · {kindLabel(job.job)}</p>
         <p>{text(job.job, "description") ?? ""}</p>
         <div className="card-bottom"><span>{compensation(job.job)}</span><span>{typeof job.job.weekly_hours === "number" ? `${job.job.weekly_hours}h／週` : "工時待確認"}</span></div>
@@ -118,7 +136,13 @@ function prize(c: ContestFields) {
   return c.currency && typeof c.prize_max === "number" ? `${c.currency} ${c.prize_max.toLocaleString()}` : "獎金待確認";
 }
 
-const submissionDeadline = (c: ContestFields) => (c.deadline === null ? "截止日待確認" : c.deadlineUsable ? `截止 ${c.deadline}` : `截止日待確認（來源寫：${c.deadline}）`);
+/** A usable deadline: a date as the source gave it, an instant in Taiwan time (with its year: a contest can close next year). */
+function deadline(value: string) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+  // sv-SE writes 2026-12-27 23:59, the same form as a date-only deadline.
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Taipei", dateStyle: "short", timeStyle: "short" }).format(new Date(value)) + " 台灣時間";
+}
+const submissionDeadline = (c: ContestFields) => (c.deadline === null ? "截止日待確認" : c.deadlineUsable ? `截止 ${deadline(c.deadline)}` : `截止日待確認（來源寫：${c.deadline}）`);
 /** Online is where it is held, never who may enter. */
 const place = (c: ContestFields) => (c.online === true ? "線上" : c.location ?? (c.online === false ? "實體（地點未提供）" : "地點待確認"));
 
@@ -133,7 +157,7 @@ export function ContestList({ data }: { data: ContestListView }) {
       {!data.contests.length && <p className="empty">目前沒有符合這個檢視的競賽。</p>}
       {data.contests.map((c, i) => <article className="job-card" key={c.id} id={cardId(c)}>
         <div className="card-top"><span className="platform">{c.sourceName}</span><span className={"badge " + (c.state === "open" ? "qualified" : "excluded")}>{CONTEST_STATES[c.state]}</span></div>
-        <h3><a href={`/jobs/${encodeURIComponent(c.id)}`}>{c.contest.title}</a></h3>
+        <h3><a href={detailHref(c, contestHref(data.view, data.page), cardBack(contestHref, data, data.contests, i))}>{c.contest.title}</a></h3>
         <p>{c.contest.organiser ?? "主辦單位未提供"} · {place(c.contest)}{c.contest.hackathon === true ? " · 黑客松" : ""}</p>
         <div className="card-bottom"><span>{prize(c.contest)}</span><span>{submissionDeadline(c.contest)}</span></div>
         <div className="card-meta"><span>{c.contest.invite_only === true ? "僅限受邀" : ""}</span>
@@ -150,20 +174,20 @@ export function ContestList({ data }: { data: ContestListView }) {
 
 const known = (v: boolean | null, yes: string, no: string) => (v === true ? yes : v === false ? no : "待確認");
 
-export function ContestDetail({ contest: c }: { contest: ContestView }) {
-  const back = `/jobs/${encodeURIComponent(c.id)}`;
+export function ContestDetail({ contest: c, origin = {} }: { contest: ContestView; origin?: Origin }) {
+  const places = detailPlaces(c, origin, "/?type=contest");
   const url = safeUrl(c.contest.url);
   return <section className="detail" aria-label="競賽詳情">
     <p className="eyebrow">CONTEST</p><h2>{c.contest.title}</h2>
     <p>{c.contest.organiser ?? "主辦單位未提供"} · {CONTEST_STATES[c.state]}</p>
     <div className="actions discovery-actions">
-      <FeedbackButton job={c} value={c.feedback === "interested" ? "unsave" : "interested"} label={c.feedback === "interested" ? "取消收藏" : "收藏競賽"} primary back={back} />
-      <SkipButton job={c} back={back} />
+      <FeedbackButton job={c} value={c.feedback === "interested" ? "unsave" : "interested"} label={c.feedback === "interested" ? "取消收藏" : "收藏競賽"} primary back={places.self} />
+      <SkipButton job={c} back={places.self} next={c.skipped ? undefined : places.next} />
     </div>
     <dl className="job-facts">
       <div><dt>獎金</dt><dd>{prize(c.contest)}</dd></div>
       <div><dt>投稿截止</dt><dd>{submissionDeadline(c.contest)}</dd></div>
-      <div><dt>報名截止</dt><dd>{c.contest.registration_deadline ?? (c.contest.registration_closes_at ? taipei(c.contest.registration_closes_at) : "待確認")}</dd></div>
+      <div><dt>報名截止</dt><dd>{c.contest.registration_deadline ?? (c.contest.registration_closes_at ? deadline(c.contest.registration_closes_at) : "待確認")}</dd></div>
       <div><dt>地點</dt><dd>{place(c.contest)}</dd></div>
       <div><dt>參加方式</dt><dd>{known(c.contest.invite_only, "僅限受邀", "公開報名")}</dd></div>
       <div><dt>黑客松</dt><dd>{known(c.contest.hackathon, "是", "否")}</dd></div>
@@ -171,34 +195,35 @@ export function ContestDetail({ contest: c }: { contest: ContestView }) {
     <p className="hint">只有日期的截止日以台灣時間當天結束計算，和主辦單位實際的截止時刻可能差幾小時（早或晚）；地區、年齡與身分資格來源未提供，請到原始頁面確認。</p>
     <h3>原始頁面</h3>
     <ul className="source-links"><li>{url ? <a href={url} target="_blank" rel="noreferrer">{c.sourceName} ↗</a> : c.sourceName}</li></ul>
-    <p><a className="outline-button" href="/?type=contest">回到清單</a></p>
+    <p><a className="outline-button" href={places.list}>回到清單</a></p>
   </section>;
 }
 
-function FeedbackButton({ job, value, label, primary, back, title }: { job: { id: number; token: string }; value: string; label: string; primary: boolean; back: string; title?: string }) {
+function FeedbackButton({ job, value, label, primary, back, next, title }: { job: { id: number; token: string }; value: string; label: string; primary: boolean; back: string; next?: string; title?: string }) {
   return <form method="post" action={`/jobs/${encodeURIComponent(job.id)}/feedback`}>
     <input type="hidden" name="token" value={job.token} />
     <input type="hidden" name="value" value={value} />
     <input type="hidden" name="back" value={back} />
+    {next && <input type="hidden" name="next" value={next} />}
     <button className={primary ? "primary-button" : "outline-button"} aria-label={title && `${label}：${title}`}>{label}</button>
   </form>;
 }
 
 /** Skip, or restore when already skipped. Cards leave it out for a saved listing: restoring would not bring the save back. `title` names the listing to a screen reader where a page has many of these. */
-function SkipButton({ job, back, title }: { job: { id: number; token: string; skipped: boolean }; back: string; title?: string }) {
-  return <FeedbackButton job={job} value={job.skipped ? "restore" : "skipped"} label={job.skipped ? "恢復待看" : "略過"} primary={false} back={back} title={title} />;
+function SkipButton({ job, back, next, title }: { job: { id: number; token: string; skipped: boolean }; back: string; next?: string; title?: string }) {
+  return <FeedbackButton job={job} value={job.skipped ? "restore" : "skipped"} label={job.skipped ? "恢復待看" : "略過"} primary={false} back={back} next={next} title={title} />;
 }
 
-export function JobDetail({ job }: { job: JobView }) {
-  const back = `/jobs/${encodeURIComponent(job.id)}`;
+export function JobDetail({ job, origin = {} }: { job: JobView; origin?: Origin }) {
+  const places = detailPlaces(job, origin, "/?view=candidates");
   const url = safeUrl(job.job.url);
   return <section className="detail" aria-label="職缺詳情">
     <p className="eyebrow">OPPORTUNITY</p><h2>{text(job.job, "title") ?? "（無職稱）"}</h2>
     <p>{text(job.job, "company") ?? "公司未提供"} · {kindLabel(job.job)}</p>
     {job.rankedOn && <p className="hint">推薦分依另一份通知內容計算（版本識別 {job.rankedOn.slice(0, 12)}）；這裡顯示的是最早收到的內容。</p>}
     <div className="actions discovery-actions">
-      <FeedbackButton job={job} value={job.feedback === "interested" ? "unsave" : "interested"} label={job.feedback === "interested" ? "取消收藏" : "收藏職缺"} primary back={back} />
-      <SkipButton job={job} back={back} />
+      <FeedbackButton job={job} value={job.feedback === "interested" ? "unsave" : "interested"} label={job.feedback === "interested" ? "取消收藏" : "收藏職缺"} primary back={places.self} />
+      <SkipButton job={job} back={places.self} next={job.skipped ? undefined : places.next} />
     </div>
     <dl className="job-facts">
       <div><dt>報酬</dt><dd>{compensation(job.job)}</dd></div>
@@ -226,7 +251,7 @@ export function JobDetail({ job }: { job: JobView }) {
     <h3>原始職缺</h3>
     <ul className="source-links"><li>{url ? <a href={url} target="_blank" rel="noreferrer">{job.sourceName} ↗</a> : job.sourceName}</li></ul>
     {job.questions.length > 0 && <details className="unknowns"><summary>待確認資訊</summary><ul className="questions">{job.questions.map((q) => <li key={q}>{q}</li>)}</ul></details>}
-    <p><a className="outline-button" href="/">回到清單</a></p>
+    <p><a className="outline-button" href={places.list}>回到清單</a></p>
   </section>;
 }
 

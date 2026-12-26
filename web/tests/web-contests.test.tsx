@@ -61,6 +61,13 @@ describe("contest tab", () => {
   });
 });
 
+it("shows a deadline with a time in Taiwan time, across the date line of UTC, and a date-only one as given", async () => {
+  await intakeListings(db, "devpost", [contest("timed", { deadline: { kind: "instant", at: "2026-12-31T16:30:00.000Z" } })], "page", now, { opportunityType: "contest" });
+  const html = renderToStaticMarkup(<ContestList data={await listContests(db, now, "candidates", 1)} />);
+  expect(html).toContain("<span>截止 2027-01-01 00:30 台灣時間</span>");
+  expect(html).toContain("<span>截止 2027-01-15</span>");
+});
+
 describe("contest card", () => {
   it("offers skip on the card, returning to the contest list", async () => {
     const html = renderToStaticMarkup(<ContestList data={await listContests(db, now, "candidates", 1)} />);
@@ -80,7 +87,7 @@ describe("contest detail and feedback", () => {
     expect(html).toContain(`action="/jobs/${id}/feedback"`);
     expect(html).toContain("<dt>報名截止</dt><dd>待確認</dd>");
     const closing = { ...detail.contest, contest: { ...detail.contest.contest, registration_closes_at: "2026-12-06T23:59:00.000Z" } };
-    expect(renderToStaticMarkup(<ContestDetail contest={closing} />)).toMatch(/<dt>報名截止<\/dt><dd>12\/7.*07:59 台灣時間<\/dd>/);
+    expect(renderToStaticMarkup(<ContestDetail contest={closing} />)).toContain("<dt>報名截止</dt><dd>2026-12-07 07:59 台灣時間</dd>");
     expect(html).toContain(`href="https://soon.devpost.com/"`);
     await writeFeedback(db, id, detail.contest.token, "interested", now);
     expect((await listContests(db, now, "saved", 1)).contests.map((c) => c.contest.title)).toEqual(["Hackathon soon"]);

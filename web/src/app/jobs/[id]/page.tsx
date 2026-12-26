@@ -3,15 +3,17 @@ import { getPgDb } from "@/db/pg/client";
 import { NotFound } from "@/platform/errors";
 import { listingDetail, type DetailView } from "@/services/pages";
 import { withPageLog } from "../../_lib/page-log";
-import { ContestDetail, JobDetail, NoticeLine, Shell } from "../../_lib/views";
+import { ContestDetail, JobDetail, NoticeLine, Shell, type Origin } from "../../_lib/views";
 
 /** One branch per type: a type added to the loader does not compile until it has its own. */
-function view(detail: DetailView) {
+function view(detail: DetailView, origin: Origin) {
   switch (detail.type) {
-    case "job": return { active: "jobs" as const, body: <JobDetail job={detail.job} /> };
-    case "contest": return { active: "contests" as const, body: <ContestDetail contest={detail.contest} /> };
+    case "job": return { active: "jobs" as const, body: <JobDetail job={detail.job} origin={origin} /> };
+    case "contest": return { active: "contests" as const, body: <ContestDetail contest={detail.contest} origin={origin} /> };
   }
 }
+
+const one = (value: string | string[] | undefined) => (typeof value === "string" ? value : undefined);
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +30,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     if (e instanceof NotFound) notFound();
     throw e;
   }
-  const shown = view(detail);
+  const shown = view(detail, { from: one(search.from), next: one(search.next) });
   return <Shell active={shown.active}>
     <NoticeLine notice={typeof search.notice === "string" ? search.notice : undefined} />
     {shown.body}

@@ -27,7 +27,8 @@ export async function handleFeedback(request: Request, id: string, deps: WriteDe
     const action = form.get("value") ?? "", token = form.get("token");
     if (!Object.hasOwn(FEEDBACK, action) || token === null) throw new InvalidAction("回饋欄位不符");
     await writeFeedback(deps.db(), id, token, FEEDBACK[action].value, deps.now());
-    return seeOther(back, FEEDBACK[action].notice);
+    // `next`, when given, is where a saved write goes on; a refused one still returns to `back`, to try again.
+    return seeOther(safePath(form.get("next") ?? back), FEEDBACK[action].notice);
   });
 }
 
