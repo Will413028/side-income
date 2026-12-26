@@ -1,10 +1,11 @@
 import type { PgDb } from "@/db/pg/client";
 import { CATEGORIES, OPPORTUNITY_TYPES, type OpportunityType } from "@/db/pg/schema";
-import { DEFAULT_SETTINGS, evaluate, expired, PAGE_SIZE, rankedPage, readSettings, recommend, VIEWS, type Content, type FeedbackState, type Settings, type View } from "@/modules/evaluation/public";
+import { choosePicks, DEFAULT_SETTINGS, evaluate, expired, PAGE_SIZE, rankedPage, readPickRows, readSettings, recommend, similarKey, VIEWS, type Content, type Settings, type View } from "@/modules/evaluation/public";
 import { listingOfRow, readShown, type ListingRow, type Shown, type VersionRow } from "@/modules/listings/public";
 import { lastSourceOkAt, latestRuns } from "@/modules/runs/public";
 import { FINAL_REASONS, isReasonOf, markRejected, rejectedGroups, SOURCES, sourceLabel, type MailDisposition } from "@/modules/sources/public";
-import { feedbackToken, saveSettings, setFeedback } from "@/modules/review/public";
+import { allApplications, applicationsOf, changeFeedback, feedbackToken, removeApplication, saveApplication, saveSettings, setSkipReason, taipeiDay, waitingDays,
+  type Application, type FeedbackChange, type SkipReason } from "@/modules/review/public";
 import { InvalidAction, NotFound } from "@/platform/errors";
 
 // What the pages render (plan step 3c): typed views with only the fields a page shows. Pages output
@@ -54,6 +55,8 @@ export type JobView = {
   conflict: { changedFields: string[]; versions: ContentVersion[] } | null;
   /** The version the score comes from when it is not the shown row's content (its fingerprint), else null. */
   rankedOn: string | null;
+  /** Equal for postings that differ only in field or city: a list folds them into one card. */
+  similarKey: string;
 };
 
 const jobFields = (r: ListingRow | VersionRow): JobFields => ({
@@ -82,7 +85,7 @@ export function jobView({ row, versions, feedback }: Shown, s: Settings, now: Da
     status: evaluation.status, category: evaluation.category, reasons: evaluation.reasons, questions: evaluation.questions,
     score: rec.score, freshness: rec.freshness, completeness: rec.completeness, rankReasons: rec.reasons,
     candidate, feedback: feedback.state, skipped: feedback.state === "skipped", conflict,
-    rankedOn: rec.basis === row.fingerprint ? null : rec.basis,
+    rankedOn: rec.basis === row.fingerprint ? null : rec.basis, similarKey: similarKey(row),
   };
 }
 
@@ -141,10 +144,14 @@ export async function runStale(db: PgDb, now: Date): Promise<StaleRun> {
   return { lastSuccessAt: at?.toISOString() ?? null };
 }
 
-/** The `type`, `view` and `page` query parameters, falling back to the first page of the job candidates. */
-export function listQuery(params: { type?: string | string[]; view?: string | string[]; page?: string | string[] }): { type: OpportunityType; view: View; page: number } {
+/** What the listing page can show: a ranked view, today's picks or the applications (the last two are of jobs only). */
+export type PageView = View | "picks" | "applied";
+const JOB_VIEWS: readonly PageView[] = ["picks", ...VIEWS, "applied"];
+
+/** The `type`, `view` and `page` query parameters, falling back to today's picks, or the first page of the contest candidates. */
+export function listQuery(params: { type?: string | string[]; view?: string | string[]; page?: string | string[] }): { type: OpportunityType; view: PageView; page: number } {
   const type = typeof params.type === "string" && (OPPORTUNITY_TYPES as readonly string[]).includes(params.type) ? params.type as OpportunityType : "job";
-  const view = typeof params.view === "string" && (VIEWS as readonly string[]).includes(params.view) ? params.view as View : "candidates";
+  const view = typeof params.view === "string" && ((type === "job" ? JOB_VIEWS : VIEWS) as readonly string[]).includes(params.view) ? params.view as PageView : type === "job" ? "picks" : "candidates";
   const page = typeof params.page === "string" && /^[1-9][0-9]{0,5}$/.test(params.page) ? Number(params.page) : 1;
   return { type, view, page };
 }
@@ -157,6 +164,31 @@ export async function listJobs(db: PgDb, now: Date, view: View, page: number): P
   // A listing deleted between the two reads is left out of this page.
   const jobs = items.flatMap((i) => { const s = shown.get(i.id); return s ? [jobView(s, settings, now, i.candidate)] : []; });
   return { view, page, jobs, hasNext: page * PAGE_SIZE < total };
+}
+
+/** Today's picks still to handle, each with why it fits and what to ask first, and how many were handled today. */
+export type PicksView = { jobs: (JobView & { why: string; ask: string })[]; handled: number };
+
+export async function listPicks(db: PgDb, now: Date): Promise<PicksView> {
+  const [{ settings }, rows] = await Promise.all([readSettings(db), readPickRows(db, now)]);
+  const { picks, handled } = choosePicks(rows, settings, now);
+  const shown = await readShown(db, picks.map((p) => p.id));
+  return { handled, jobs: picks.flatMap(({ id, why, ask }) => { const s = shown.get(id); return s ? [{ ...jobView(s, settings, now, true), why, ask }] : []; }) };
+}
+
+/** A job's application as the pages show it; `waiting` is the days without an answer once a follow-up is due. */
+export type ApplicationView = Application & { waiting: number | null };
+export type AppliedView = { items: { job: JobView; application: ApplicationView }[] };
+
+const applicationView = (a: Application, now: Date): ApplicationView => ({ ...a, waiting: waitingDays(a, now) });
+
+export async function listApplied(db: PgDb, now: Date): Promise<AppliedView> {
+  const [{ settings }, all] = await Promise.all([readSettings(db), allApplications(db, now)]);
+  const shown = await readShown(db, all.map((a) => a.id));
+  return { items: all.flatMap(({ id, application }) => {
+    const s = shown.get(id);
+    return s ? [{ job: jobView(s, settings, now, null), application: applicationView(application, now) }] : [];
+  }) };
 }
 
 /** A listing id as a URL carries it: a positive integer in the id column's range, otherwise not found. */
@@ -174,7 +206,7 @@ export async function listContests(db: PgDb, now: Date, view: View, page: number
   return { view, page, contests, hasNext: page * PAGE_SIZE < total };
 }
 
-export type DetailView = { type: "job"; job: JobView } | { type: "contest"; contest: ContestView };
+export type DetailView = { type: "job"; job: JobView; application: ApplicationView | null; today: string } | { type: "contest"; contest: ContestView };
 
 /**
  * One listing by its id, shown by the rules of its type. A listing of a type this image does not know (a
@@ -186,26 +218,35 @@ export async function listingDetail(db: PgDb, now: Date, text: string): Promise<
   const type = OPPORTUNITY_TYPES.find((t) => t === s?.row.opportunityType);
   if (!s || !type) throw new NotFound(text);
   switch (type) {
-    case "job": return { type, job: jobView(s, (await readSettings(db)).settings, now, null) };
+    case "job": {
+      const [{ settings }, applications] = await Promise.all([readSettings(db), applicationsOf(db, [id])]);
+      const application = applications.get(id);
+      return { type, job: jobView(s, settings, now, null), application: application ? applicationView(application, now) : null, today: taipeiDay(now) };
+    }
     case "contest": return { type, contest: contestView(s, now, null) };
   }
 }
 
 /** The page writes (plan step 3c): routes call these, never the module. */
-export const writeFeedback = async (db: PgDb, id: string, token: string, state: FeedbackState, now: Date) => setFeedback(db, idOf(id), token, state, now);
+export const writeFeedback = (db: PgDb, changes: readonly FeedbackChange[], now: Date) => changeFeedback(db, changes, now);
+export const writeSkipReason = (db: PgDb, items: readonly { id: number; token: string }[], reason: SkipReason) => setSkipReason(db, items, reason);
+export const writeApplication = async (db: PgDb, id: string, revision: number, given: { status: string; appliedOn: string; note: string }, now: Date) => saveApplication(db, idOf(id), revision, given, now);
+export const deleteApplication = async (db: PgDb, id: string, revision: number) => removeApplication(db, idOf(id), revision);
+export { idOf as listingId };
 export const writeSettings = (db: PgDb, revision: number, s: Settings) => saveSettings(db, revision, s);
 
 export type SettingsView = {
   revision: number;
   maxWeeklyHours: number | null;
   minFixedTwd: number;
+  minHourlyUsd: number | null;
   categories: readonly string[];
   allCategories: readonly string[];
 };
 
 export async function settingsPage(db: PgDb): Promise<SettingsView> {
   const { revision, settings } = await readSettings(db);
-  return { revision, maxWeeklyHours: settings.maxWeeklyHours, minFixedTwd: settings.minFixedTwd, categories: settings.categories, allCategories: CATEGORIES };
+  return { revision, maxWeeklyHours: settings.maxWeeklyHours, minFixedTwd: settings.minFixedTwd, minHourlyUsd: settings.minHourlyUsd ?? null, categories: settings.categories, allCategories: CATEGORIES };
 }
 
 /** The list page's query budget (plan step 5a2-3: ≤ 250 ms at the measured row count); /sources flags a daily run whose timing exceeds it. */

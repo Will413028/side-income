@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { sql } from "drizzle-orm";
 import type { PgDb } from "@/db/pg/client";
-import { listingFeedback } from "@/db/pg/schema";
+import { listingApplications, listingFeedback } from "@/db/pg/schema";
 import { intakeListings, listingBy, pruneListings, RETENTION_DAYS } from "@/modules/listings/public";
 import { freshPg } from "../../../tests/helpers/pg";
 
@@ -43,6 +43,13 @@ describe("pruneListings", () => {
     expect(await listingBy(db, "jobicy", "none")).toBeNull();
     expect(await listingBy(db, "jobicy", "saved")).not.toBeNull();
     expect(await listingBy(db, "jobicy", "reset")).not.toBeNull();
+  });
+
+  it("keeps a listing with an application, also without feedback", async () => {
+    await intakeListings(db, "jobicy", [job("applied")], "page", day(0));
+    const row = await listingBy(db, "jobicy", "applied");
+    await db.insert(listingApplications).values({ listingId: row!.id, status: "applied", appliedOn: "2026-11-01", revision: 1 });
+    expect(await pruneListings(db, J, day(365), 30)).toBe(0);
   });
 
   it("deletes only the listings of the sources named: a source with no recent successful read keeps its rows", async () => {

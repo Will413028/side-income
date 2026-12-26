@@ -111,7 +111,7 @@ describe("ranked read on Postgres", () => {
   it("reads the defaults at revision 0 and a saved row with its revision", async () => {
     expect(await readSettings(db)).toEqual({ revision: 0, settings: DEFAULT_SETTINGS });
     await db.execute(sql`insert into settings (id, revision, max_weekly_hours, min_fixed_twd, categories) values (1, 2, null, 5000, array['後端／API'])`);
-    expect(await readSettings(db)).toEqual({ revision: 2, settings: { maxWeeklyHours: null, minFixedTwd: 5000, categories: ["後端／API"] } });
+    expect(await readSettings(db)).toEqual({ revision: 2, settings: { maxWeeklyHours: null, minFixedTwd: 5000, minHourlyUsd: null, categories: ["後端／API"] } });
   });
 
   it("ranks listings with their versions and feedback, and pages each view", async () => {

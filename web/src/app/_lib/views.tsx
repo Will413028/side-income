@@ -1,8 +1,8 @@
 import type { View } from "@/modules/evaluation/public";
-import type { ContestFields, ContestListView, ContestView, JobFields, JobView, ListView, Plain, SettingsView, SourcesView, StaleRun } from "@/services/pages";
+import type { ApplicationView, AppliedView, ContestFields, ContestListView, ContestView, PageView, PicksView, JobFields, JobView, ListView, Plain, SettingsView, SourcesView, StaleRun } from "@/services/pages";
 import { LIST_BUDGET_MS, STALE_RUN_HOURS } from "@/services/pages";
 import { safePath } from "./guard";
-import { NOTICES, type Notice } from "./writes";
+import { itemsOf, itemText, NOTICES, type Notice } from "./writes";
 
 // The pages' markup (plan step 11), synchronous and props-only so tests can render it with
 // renderToStaticMarkup. Every write is a plain form posted to a route that runs the guard.
@@ -15,6 +15,9 @@ const FIELD_NAMES: Record<string, string> = {
 };
 const FRESHNESS: Record<string, string> = { recent: "近兩日發布", week: "近七日發布", older: "發布超過七日", unknown: "發布時間未確認" };
 const VIEW_LABELS: [View, string][] = [["candidates", "待看"], ["saved", "收藏"], ["skipped", "已略過"], ["all", "全部"]];
+const JOB_TABS: [PageView, string][] = [["picks", "今日精選"], ["candidates", "待看"], ["saved", "收藏"], ["applied", "投遞紀錄"], ["skipped", "已略過"], ["all", "全部"]];
+const SKIP_REASON_LABELS = [["field", "領域不符"], ["pay", "報酬太低"], ["full_time", "要全職"], ["region", "地區不符"], ["other", "其他"]] as const;
+const APPLICATION_LABELS = { applied: "已投", interviewing: "面試中", closed: "結束" } as const;
 
 /** An https link without credentials, or undefined: listing URLs are untrusted data. */
 export function safeUrl(value: Plain | undefined): string | undefined {
@@ -58,12 +61,28 @@ export function Shell({ active, children }: { active: "jobs" | "contests" | "set
   </div>;
 }
 
-export function NoticeLine({ notice }: { notice: string | undefined }) {
+/** The result of the last write. On a list page, `undo` (from the URL) offers to take it back, and to say why after a skip. */
+export function NoticeLine({ notice, undo, back = "/" }: { notice: string | undefined; undo?: string; back?: string }) {
   const message = notice && Object.hasOwn(NOTICES, notice) ? NOTICES[notice as Notice] : null;
-  return message ? <p role="status" className="notice">{message}</p> : null;
+  if (!message) return null;
+  const items = undo ? itemsOf(undo.split("_")) : null;
+  if (!items) return <p role="status" className="notice">{message}</p>;
+  const fields = <>{items.map((i) => <input key={i.id} type="hidden" name="item" value={itemText(i)} />)}</>;
+  return <div role="status" className="notice notice-undo">
+    <span>{message}{items.length > 1 ? `（${items.length} 筆）` : ""}</span>
+    <form method="post" action="/feedback" data-key="u">{fields}
+      <input type="hidden" name="value" value="undone" />
+      <input type="hidden" name="back" value={`${back}#${cardId(items[0])}`} />
+      <button className="outline-button">復原</button>
+    </form>
+    {notice === "skipped" && <form method="post" action="/feedback/reason" aria-label="略過原因（可不選）">{fields}
+      <input type="hidden" name="back" value={back} />
+      <span>原因</span>{SKIP_REASON_LABELS.map(([value, label]) => <button key={value} name="reason" value={value} className="outline-button">{label}</button>)}
+    </form>}
+  </div>;
 }
 
-const pageHref = (view: View, page: number) => `/?view=${view}${page > 1 ? `&page=${page}` : ""}`;
+export const pageHref = (view: PageView, page: number) => `/?view=${view}${page > 1 ? `&page=${page}` : ""}`;
 
 /** Plan step 6b: one line when no source has been read successfully for over STALE_RUN_HOURS. */
 export function StaleLine({ stale }: { stale: StaleRun }) {
@@ -78,7 +97,7 @@ const cardId = (item: { id: number }) => `listing-${item.id}`;
  * Where a card's button returns: the same list page, at the next card, since the acted-on card may leave the view.
  * The only card of a later page returns to the page before, which would otherwise be left for an empty one.
  */
-function cardBack(href: (view: View, page: number) => string, { view, page }: { view: View; page: number }, items: { id: number }[], i: number) {
+function cardBack(href: (view: PageView, page: number) => string, { view, page }: { view: PageView; page: number }, items: { id: number }[], i: number) {
   if (items.length === 1 && page > 1 && view !== "all") return href(view, page - 1);
   return i + 1 < items.length ? `${href(view, page)}#${cardId(items[i + 1])}` : href(view, page);
 }
@@ -100,25 +119,66 @@ function detailPlaces(item: { id: number }, origin: Origin, fallback: string) {
   return { self: detailHref(item, from, next), next, list: `${from.split("#")[0]}#${cardId(item)}` };
 }
 
+const jobTitle = (job: JobView) => text(job.job, "title") ?? "（無職稱）";
+
+function Tabs({ view }: { view: PageView }) {
+  return <div className="filters" role="group" aria-label="職缺狀態">{JOB_TABS.map(([value, label]) =>
+    <a key={value} href={pageHref(value, 1)} aria-current={view === value ? "page" : undefined} className={view === value ? "selected" : undefined}>{label}</a>)}</div>;
+}
+
+const KEYS_HINT = <p className="hint keys-hint">鍵盤：J／K 上下移動、Enter 打開、S 收藏、X 略過、U 復原</p>;
+
+/** `folded`: the similar postings under this card. Skipping the card skips them too. */
+function JobCard({ job, href, back, folded = [], children }: { job: JobView; href: string; back: string; folded?: { job: JobView; href: string }[]; children?: React.ReactNode }) {
+  const group = [job, ...folded.map((f) => f.job)], title = jobTitle(job);
+  return <article className="job-card" id={cardId(job)}>
+    <div className="card-top"><span className="platform">{job.sourceName}</span><span className={"badge " + (job.conflict ? "needs_info" : job.status)}>{statusLabel(job)}</span></div>
+    <h3><a href={href}>{title}</a></h3>
+    <p>{text(job.job, "company") ?? "公司未提供"} · {kindLabel(job.job)}</p>
+    {children ?? <p>{text(job.job, "description") ?? ""}</p>}
+    <div className="card-bottom"><span>{compensation(job.job)}</span><span>{typeof job.job.weekly_hours === "number" ? `${job.job.weekly_hours}h／週` : "工時待確認"}</span></div>
+    {folded.length > 0 && <details className="similar"><summary>另有 {folded.length} 筆類似職缺</summary>
+      <ul>{folded.map((f) => <li key={f.job.id} id={cardId(f.job)}><a href={f.href}>{jobTitle(f.job)}</a></li>)}</ul></details>}
+    <div className="card-meta"><span>{job.category}</span><span>推薦分 {job.score} · {FRESHNESS[job.freshness] ?? job.freshness}</span>
+      <span>{job.feedback === "interested" ? "★ 已收藏" : job.skipped ? "已略過" : job.candidate === false ? "非候選" : ""}</span>
+      {job.feedback !== "interested" && <div className="card-actions">
+        {!job.skipped && <FeedbackButton job={job} value="interested" label="收藏" primary={false} back={back} title={title} shortcut="s" />}
+        {folded.length > 0 ? <form method="post" action="/feedback" data-key="x">
+          {group.map((g) => <input key={g.id} type="hidden" name="item" value={itemText({ id: g.id, token: g.token, state: "skipped" })} />)}
+          <input type="hidden" name="value" value="skipped" /><input type="hidden" name="back" value={back} />
+          <button className="outline-button" aria-label={`略過這 ${group.length} 筆：${title}`}>略過這 {group.length} 筆</button>
+        </form> : <SkipButton job={job} title={title} back={back} />}
+      </div>}</div>
+  </article>;
+}
+
+/**
+ * The page's jobs in order, the similar ones to handle folded under the first of them. Only neutral jobs fold:
+ * a saved or a skipped one has its own state to show. Folding is per page; nothing is merged (D18).
+ */
+function foldSimilar(jobs: JobView[]): JobView[][] {
+  const groups = new Map<string, JobView[]>();
+  for (const job of jobs) {
+    const key = job.feedback === "neutral" ? job.similarKey : `#${job.id}`, group = groups.get(key);
+    if (group) group.push(job);
+    else groups.set(key, [job]);
+  }
+  return [...groups.values()];
+}
+
 export function JobList({ data }: { data: ListView }) {
+  const groups = foldSimilar(data.jobs), heads = groups.map(([head]) => head);
   return <>
     <section className="intro"><div><p className="eyebrow">YOUR NEXT OPPORTUNITY</p><h1>值得看的兼職，集中在這裡。</h1>
       <p>依推薦分排序，候選在前；保留原始連結與待確認條件。</p></div></section>
-    <div className="filters" role="group" aria-label="職缺狀態">{VIEW_LABELS.map(([value, label]) =>
-      <a key={value} href={pageHref(value, 1)} aria-current={data.view === value ? "page" : undefined} className={data.view === value ? "selected" : undefined}>{label}</a>)}</div>
+    <Tabs view={data.view} />
     <section className="inbox" aria-label="職缺清單">
       <div className="section-heading"><h2>機會清單</h2><span>第 {data.page} 頁</span></div>
-      {!data.jobs.length && <p className="empty">目前沒有符合這個檢視的職缺。</p>}
-      {data.jobs.map((job, i) => <article className="job-card" key={job.id} id={cardId(job)}>
-        <div className="card-top"><span className="platform">{job.sourceName}</span><span className={"badge " + (job.conflict ? "needs_info" : job.status)}>{statusLabel(job)}</span></div>
-        <h3><a href={detailHref(job, pageHref(data.view, data.page), cardBack(pageHref, data, data.jobs, i))}>{text(job.job, "title") ?? "（無職稱）"}</a></h3>
-        <p>{text(job.job, "company") ?? "公司未提供"} · {kindLabel(job.job)}</p>
-        <p>{text(job.job, "description") ?? ""}</p>
-        <div className="card-bottom"><span>{compensation(job.job)}</span><span>{typeof job.job.weekly_hours === "number" ? `${job.job.weekly_hours}h／週` : "工時待確認"}</span></div>
-        <div className="card-meta"><span>{job.category}</span><span>推薦分 {job.score} · {FRESHNESS[job.freshness] ?? job.freshness}</span>
-          <span>{job.feedback === "interested" ? "★ 已收藏" : job.skipped ? "已略過" : job.candidate === false ? "非候選" : ""}</span>
-          {job.feedback !== "interested" && <SkipButton job={job} title={text(job.job, "title") ?? "（無職稱）"} back={cardBack(pageHref, data, data.jobs, i)} />}</div>
-      </article>)}
+      {data.jobs.length ? KEYS_HINT : <p className="empty">目前沒有符合這個檢視的職缺。</p>}
+      {groups.map(([job, ...rest], i) => {
+        const back = cardBack(pageHref, data, heads, i), href = (j: JobView) => detailHref(j, pageHref(data.view, data.page), rest.length ? `${pageHref(data.view, data.page)}#${cardId(j === job ? rest[0] : job)}` : back);
+        return <JobCard key={job.id} job={job} back={back} href={href(job)} folded={rest.map((j) => ({ job: j, href: href(j) }))} />;
+      })}
       <nav className="pager" aria-label="分頁">
         {data.page > 1 && <a className="outline-button" href={pageHref(data.view, data.page - 1)}>上一頁</a>}
         {data.hasNext && <a className="outline-button" href={pageHref(data.view, data.page + 1)}>下一頁</a>}
@@ -127,7 +187,63 @@ export function JobList({ data }: { data: ListView }) {
   </>;
 }
 
-const contestHref = (view: View, page: number) => `/?type=contest&view=${view}${page > 1 ? `&page=${page}` : ""}`;
+export function PicksList({ data }: { data: PicksView }) {
+  const at = { view: "picks" as const, page: 1 }, total = data.jobs.length + data.handled;
+  return <>
+    <section className="intro"><div><p className="eyebrow">TODAY</p><h1>今天先看這幾筆。</h1>
+      <p>依職稱、報酬、地點與發布時間挑選，最多 10 筆；其他職缺都在「待看」。</p></div></section>
+    <Tabs view="picks" />
+    <section className="inbox" aria-label="今日精選">
+      <div className="section-heading"><h2>今日精選</h2><span>{total ? `已處理 ${data.handled}／${total}` : ""}</span></div>
+      {data.jobs.length ? KEYS_HINT : <p className="empty">{data.handled ? "今天的精選看完了。" : "今天沒有符合精選條件的職缺。"} <a href={pageHref("candidates", 1)}>看其他待看職缺</a></p>}
+      {data.jobs.map((job, i) => { const back = cardBack(pageHref, at, data.jobs, i); return <JobCard key={job.id} job={job} back={back} href={detailHref(job, pageHref("picks", 1), back)}>
+        <p className="pick-line"><strong>為什麼適合</strong>{job.why}</p>
+        {job.ask && <p className="pick-line"><strong>先確認</strong>{job.ask}</p>}
+      </JobCard>; })}
+    </section>
+  </>;
+}
+
+const followUp = (a: ApplicationView) => (a.waiting === null ? null : `投遞 ${a.waiting} 天沒有回音，可以追問`);
+
+export function AppliedList({ data }: { data: AppliedView }) {
+  return <>
+    <section className="intro"><div><p className="eyebrow">APPLICATIONS</p><h1>投過的職缺。</h1>
+      <p>超過 7 天沒有回音的排在前面。狀態由你自己更新。</p></div></section>
+    <Tabs view="applied" />
+    <section className="inbox" aria-label="投遞紀錄">
+      <div className="section-heading"><h2>投遞紀錄</h2><span>{data.items.length} 筆</span></div>
+      {!data.items.length && <p className="empty">還沒有投遞紀錄。收藏職缺後，在詳情頁記下投遞日期。</p>}
+      {data.items.map(({ job, application: a }) => <article className="job-card" key={job.id} id={cardId(job)}>
+        <div className="card-top"><span className="platform">{job.sourceName}</span><span className={"badge " + (a.waiting !== null ? "needs_info" : a.status === "closed" ? "excluded" : "qualified")}>{APPLICATION_LABELS[a.status]}</span></div>
+        <h3><a href={detailHref(job, pageHref("applied", 1), pageHref("applied", 1))}>{jobTitle(job)}</a></h3>
+        <p>{text(job.job, "company") ?? "公司未提供"} · {a.appliedOn} 投遞</p>
+        {a.note && <p>{a.note}</p>}
+        {followUp(a) && <p className="follow-up">{followUp(a)}</p>}
+      </article>)}
+    </section>
+  </>;
+}
+
+/** The person's own record: shown once the job is saved, and for as long as there is one. */
+function ApplicationForm({ job, application: a, today, back }: { job: JobView; application: ApplicationView | null; today: string; back: string }) {
+  return <section className="application" aria-label="投遞紀錄"><h3>投遞紀錄</h3>
+    {a && followUp(a) && <p className="follow-up">{followUp(a)}</p>}
+    <form method="post" action={`/jobs/${encodeURIComponent(job.id)}/application`}>
+      <input type="hidden" name="revision" value={a?.revision ?? 0} />
+      <input type="hidden" name="back" value={back} />
+      <div className="application-fields">
+        <label>狀態<select name="status" defaultValue={a?.status ?? "applied"}>{Object.entries(APPLICATION_LABELS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label>
+        <label>投遞日期<input name="applied_on" type="date" required max={today} defaultValue={a?.appliedOn ?? today} /></label>
+        <label className="application-note">備註<input name="note" type="text" maxLength={500} defaultValue={a?.note ?? ""} placeholder="例如：報價、聯絡窗口、下一步" /></label>
+      </div>
+      <button className="outline-button" name="action" value="save">{a ? "更新紀錄" : "記下已投遞"}</button>
+      {a && <button className="outline-button" name="action" value="remove">移除紀錄</button>}
+    </form>
+  </section>;
+}
+
+export const contestHref = (view: PageView, page: number) => `/?type=contest&view=${view}${page > 1 ? `&page=${page}` : ""}`;
 const CONTEST_STATES: Record<ContestView["state"], string> = { open: "徵件中", expired: "已過截止日", closed: "來源已結束或下架" };
 
 /** The prize: the source's own wording, else the amount it gave, else unknown (never 0). */
@@ -154,7 +270,7 @@ export function ContestList({ data }: { data: ContestListView }) {
       <a key={value} href={contestHref(value, 1)} aria-current={data.view === value ? "page" : undefined} className={data.view === value ? "selected" : undefined}>{label}</a>)}</div>
     <section className="inbox" aria-label="競賽清單">
       <div className="section-heading"><h2>競賽清單</h2><span>第 {data.page} 頁</span></div>
-      {!data.contests.length && <p className="empty">目前沒有符合這個檢視的競賽。</p>}
+      {data.contests.length ? KEYS_HINT : <p className="empty">目前沒有符合這個檢視的競賽。</p>}
       {data.contests.map((c, i) => <article className="job-card" key={c.id} id={cardId(c)}>
         <div className="card-top"><span className="platform">{c.sourceName}</span><span className={"badge " + (c.state === "open" ? "qualified" : "excluded")}>{CONTEST_STATES[c.state]}</span></div>
         <h3><a href={detailHref(c, contestHref(data.view, data.page), cardBack(contestHref, data, data.contests, i))}>{c.contest.title}</a></h3>
@@ -162,7 +278,10 @@ export function ContestList({ data }: { data: ContestListView }) {
         <div className="card-bottom"><span>{prize(c.contest)}</span><span>{submissionDeadline(c.contest)}</span></div>
         <div className="card-meta"><span>{c.contest.invite_only === true ? "僅限受邀" : ""}</span>
           <span>{c.feedback === "interested" ? "★ 已收藏" : c.skipped ? "已略過" : c.candidate === false ? "非候選" : ""}</span>
-          {c.feedback !== "interested" && <SkipButton job={c} title={c.contest.title} back={cardBack(contestHref, data, data.contests, i)} />}</div>
+          {c.feedback !== "interested" && <div className="card-actions">
+            {!c.skipped && <FeedbackButton job={c} value="interested" label="收藏" primary={false} back={cardBack(contestHref, data, data.contests, i)} title={c.contest.title} shortcut="s" />}
+            <SkipButton job={c} title={c.contest.title} back={cardBack(contestHref, data, data.contests, i)} />
+          </div>}</div>
       </article>)}
       <nav className="pager" aria-label="分頁">
         {data.page > 1 && <a className="outline-button" href={contestHref(data.view, data.page - 1)}>上一頁</a>}
@@ -181,7 +300,7 @@ export function ContestDetail({ contest: c, origin = {} }: { contest: ContestVie
     <p className="eyebrow">CONTEST</p><h2>{c.contest.title}</h2>
     <p>{c.contest.organiser ?? "主辦單位未提供"} · {CONTEST_STATES[c.state]}</p>
     <div className="actions discovery-actions">
-      <FeedbackButton job={c} value={c.feedback === "interested" ? "unsave" : "interested"} label={c.feedback === "interested" ? "取消收藏" : "收藏競賽"} primary back={places.self} />
+      <FeedbackButton job={c} value={c.feedback === "interested" ? "unsave" : "interested"} label={c.feedback === "interested" ? "取消收藏" : "收藏競賽"} primary back={places.self} shortcut="s" />
       <SkipButton job={c} back={places.self} next={c.skipped ? undefined : places.next} />
     </div>
     <dl className="job-facts">
@@ -199,8 +318,8 @@ export function ContestDetail({ contest: c, origin = {} }: { contest: ContestVie
   </section>;
 }
 
-function FeedbackButton({ job, value, label, primary, back, next, title }: { job: { id: number; token: string }; value: string; label: string; primary: boolean; back: string; next?: string; title?: string }) {
-  return <form method="post" action={`/jobs/${encodeURIComponent(job.id)}/feedback`}>
+function FeedbackButton({ job, value, label, primary, back, next, title, shortcut }: { job: { id: number; token: string }; value: string; label: string; primary: boolean; back: string; next?: string; title?: string; shortcut?: "s" | "x" }) {
+  return <form method="post" action={`/jobs/${encodeURIComponent(job.id)}/feedback`} data-key={shortcut}>
     <input type="hidden" name="token" value={job.token} />
     <input type="hidden" name="value" value={value} />
     <input type="hidden" name="back" value={back} />
@@ -211,10 +330,10 @@ function FeedbackButton({ job, value, label, primary, back, next, title }: { job
 
 /** Skip, or restore when already skipped. Cards leave it out for a saved listing: restoring would not bring the save back. `title` names the listing to a screen reader where a page has many of these. */
 function SkipButton({ job, back, next, title }: { job: { id: number; token: string; skipped: boolean }; back: string; next?: string; title?: string }) {
-  return <FeedbackButton job={job} value={job.skipped ? "restore" : "skipped"} label={job.skipped ? "恢復待看" : "略過"} primary={false} back={back} next={next} title={title} />;
+  return <FeedbackButton job={job} value={job.skipped ? "restore" : "skipped"} label={job.skipped ? "恢復待看" : "略過"} primary={false} back={back} next={next} title={title} shortcut={job.skipped ? undefined : "x"} />;
 }
 
-export function JobDetail({ job, origin = {} }: { job: JobView; origin?: Origin }) {
+export function JobDetail({ job, origin = {}, application = null, today = "" }: { job: JobView; origin?: Origin; application?: ApplicationView | null; today?: string }) {
   const places = detailPlaces(job, origin, "/?view=candidates");
   const url = safeUrl(job.job.url);
   return <section className="detail" aria-label="職缺詳情">
@@ -222,9 +341,10 @@ export function JobDetail({ job, origin = {} }: { job: JobView; origin?: Origin 
     <p>{text(job.job, "company") ?? "公司未提供"} · {kindLabel(job.job)}</p>
     {job.rankedOn && <p className="hint">推薦分依另一份通知內容計算（版本識別 {job.rankedOn.slice(0, 12)}）；這裡顯示的是最早收到的內容。</p>}
     <div className="actions discovery-actions">
-      <FeedbackButton job={job} value={job.feedback === "interested" ? "unsave" : "interested"} label={job.feedback === "interested" ? "取消收藏" : "收藏職缺"} primary back={places.self} />
+      <FeedbackButton job={job} value={job.feedback === "interested" ? "unsave" : "interested"} label={job.feedback === "interested" ? "取消收藏" : "收藏職缺"} primary back={places.self} shortcut="s" />
       <SkipButton job={job} back={places.self} next={job.skipped ? undefined : places.next} />
     </div>
+    {(application || job.feedback === "interested") && <ApplicationForm job={job} application={application} today={today} back={places.self} />}
     <dl className="job-facts">
       <div><dt>報酬</dt><dd>{compensation(job.job)}</dd></div>
       <div><dt>每週工時</dt><dd>{typeof job.job.weekly_hours === "number" ? `${job.job.weekly_hours} 小時` : "待確認"}</dd></div>
@@ -263,10 +383,11 @@ export function SettingsForm({ data }: { data: SettingsView }) {
     <div className="preference-fields">
       <label>每週工時上限<input name="max_weekly_hours" type="number" min="1" max="168" defaultValue={data.maxWeeklyHours ?? ""} placeholder="留空表示不限" /></label>
       <label>固定專案最低預算（TWD）<input name="min_fixed_twd" type="number" min="0" max="10000000" required defaultValue={data.minFixedTwd} /></label>
+      <label>精選最低時薪（USD）<input name="min_hourly_usd" type="number" min="1" max="1000" defaultValue={data.minHourlyUsd ?? ""} placeholder="留空表示不限" /></label>
     </div>
     <fieldset><legend>專長分類</legend>{data.allCategories.map((c) =>
       <label key={c}><input type="checkbox" name="categories" value={c} defaultChecked={data.categories.includes(c)} />{c}</label>)}</fieldset>
-    <p className="hint">未提供工時或報酬的機會仍會保留並標示待確認；時薪與外幣不套固定案 TWD 門檻。</p>
+    <p className="hint">未提供工時或報酬的機會仍會保留並標示待確認；時薪與外幣不套固定案 TWD 門檻。今日精選另外以概略匯率換算，低於門檻的不放進精選，仍留在待看。</p>
     <button className="primary-button">儲存篩選設定</button>
   </form>;
 }

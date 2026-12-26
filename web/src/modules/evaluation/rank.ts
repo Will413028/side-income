@@ -7,7 +7,7 @@ import type { JobFacts } from "./facts";
 // is_candidate (web/src/modules/discovery/rules.ts, ranking.ts); evaluate.ts gives the same verdicts
 // with their wording, and the fixtures check that both agree.
 
-export type Settings = { maxWeeklyHours: number | null; minFixedTwd: number; categories: readonly (typeof CATEGORIES)[number][] };
+export type Settings = { maxWeeklyHours: number | null; minFixedTwd: number; /** Read by the daily picks only (picks.ts). */ minHourlyUsd?: number | null; categories: readonly (typeof CATEGORIES)[number][] };
 export type FeedbackState = (typeof FEEDBACK_STATES)[number];
 
 /**

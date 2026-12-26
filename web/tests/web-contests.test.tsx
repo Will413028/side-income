@@ -35,7 +35,7 @@ beforeEach(async () => {
 describe("contest tab", () => {
   it("reads the type from the query, jobs when it is left out or unknown", () => {
     expect(listQuery({ type: "contest", view: "all", page: "2" })).toEqual({ type: "contest", view: "all", page: 2 });
-    expect(listQuery({})).toEqual({ type: "job", view: "candidates", page: 1 });
+    expect(listQuery({})).toEqual({ type: "job", view: "picks", page: 1 });
     expect(listQuery({ type: "bounty" }).type).toBe("job");
   });
 
@@ -89,7 +89,7 @@ describe("contest detail and feedback", () => {
     const closing = { ...detail.contest, contest: { ...detail.contest.contest, registration_closes_at: "2026-12-06T23:59:00.000Z" } };
     expect(renderToStaticMarkup(<ContestDetail contest={closing} />)).toContain("<dt>報名截止</dt><dd>2026-12-07 07:59 台灣時間</dd>");
     expect(html).toContain(`href="https://soon.devpost.com/"`);
-    await writeFeedback(db, id, detail.contest.token, "interested", now);
+    await writeFeedback(db, [{ id: Number(id), token: detail.contest.token, state: "interested" }], now);
     expect((await listContests(db, now, "saved", 1)).contests.map((c) => c.contest.title)).toEqual(["Hackathon soon"]);
     expect((await listJobs(db, now, "saved", 1)).jobs).toEqual([]);
     expect((await listingDetail(db, now, await key("j1", "jobicy"))).type).toBe("job");
@@ -105,7 +105,7 @@ describe("contest detail and feedback", () => {
     try {
       await db.execute(sql`update listings set opportunity_type = 'bounty' where id = ${Number(id)}`);
       await expect(listingDetail(db, now, id)).rejects.toBeInstanceOf(NotFound);
-      await expect(writeFeedback(db, id, "0", "interested", now)).rejects.toBeInstanceOf(NotFound);
+      await expect(writeFeedback(db, [{ id: Number(id), token: "0", state: "interested" }], now)).rejects.toBeInstanceOf(NotFound);
       expect((await listContests(db, now, "all", 1)).contests.map((c) => c.contest.title)).not.toContain("Hackathon late");
     } finally {
       await db.execute(sql`truncate listings cascade`);
