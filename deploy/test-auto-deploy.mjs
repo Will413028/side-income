@@ -2,7 +2,7 @@
 // notifier (no containers).
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,7 +40,7 @@ function setup() {
   const stub = (name, body) => writeFileSync(at(name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
   stub("docker", `echo "$*" >> "${at("docker.log")}"
 case "$1 $2" in
-  "manifest inspect") [[ -z "$FAKE_NO_IMAGE" ]] ;;
+  "manifest inspect") [[ -z "$FAKE_TERM" ]] || kill -TERM "$PPID"; [[ -z "$FAKE_NO_IMAGE" ]] ;;
   "image ls") printf '%s\\n' $FAKE_IMAGES ;;
 esac`);
   stub("systemctl", 'echo "${FAKE_DAILY:-inactive}"');
@@ -124,14 +124,42 @@ for (const [what, env] of [["CI publishes nothing", { FAKE_NO_IMAGE: "1" }], ["t
   for (const NOW of ["107300", "107600"]) assert.equal(t.run({ ...env, NOW }).notes.length, 1);
 });
 
-test("tells about a deploy that was cut off, and leaves the commit to a person", () => {
+test("a deploy that was cut off is told once and stops automatic deploys until a person clears it", () => {
   const t = setup(), sha = t.commit();
   t.run({ FAKE_KILL: "1" });
+  const next = t.commit();
   t.run();
   const r = t.run();
   assert.deepEqual(r.deploys, [sha]);
   assert.equal(r.notes.length, 1);
   assert.match(r.notes[0], /中斷/);
+  rmSync(join(t.dir, "state", "deploying"));
+  assert.deepEqual(t.run().deploys, [sha, next]);
+});
+
+test("a run stopped by a signal is not a check", () => {
+  const t = setup();
+  t.commit();
+  assert.equal(t.run({ FAKE_TERM: "1" }).status, 143);
+  assert.ok(!existsSync(join(t.dir, "state", "checked")));
+});
+
+test("tells even when the state directory cannot be written", () => {
+  const t = setup();
+  t.run();
+  chmodSync(join(t.dir, "state"), 0o555);
+  const r = t.run({ NOW: "107300" }, "check-stale");
+  chmodSync(join(t.dir, "state"), 0o755);
+  assert.equal(r.notes.length, 1);
+});
+
+test("a retried commit starts a new wait", () => {
+  const t = setup();
+  t.commit();
+  t.run({ FAKE_NO_IMAGE: "1" });
+  assert.equal(t.run({ FAKE_STATUS: "1" }).notes.length, 1);
+  rmSync(join(t.dir, "state", "attempted"));
+  assert.equal(t.run({ FAKE_NO_IMAGE: "1", NOW: "190000" }).notes.length, 1);
 });
 
 test("leaves a migration that removes something to a person, and says so once", () => {

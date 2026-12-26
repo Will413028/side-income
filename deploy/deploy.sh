@@ -17,6 +17,7 @@ set -euo pipefail
 
 DOCKER=${DOCKER:-docker}
 GIT=${GIT:-git}
+SYSTEMCTL=${SYSTEMCTL:-systemctl}
 ENV_FILE=${ENV_FILE:-/etc/side-income/compose.env}
 REPO=${REPO:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}
 LOCK=${LOCK:-$ENV_FILE.lock}
@@ -53,9 +54,14 @@ wait_healthy() {
 cd "$REPO"
 exec 9>"$LOCK"
 flock -n 9 || { log "another deploy holds $LOCK"; exit 75; }
+# The daily run waits for this lock, so only a run that started before it can overlap.
+case $("$SYSTEMCTL" show -p ActiveState --value side-income-daily.service 2>/dev/null || true) in
+  activating | active | deactivating) log "the daily run is active; try again when it has ended"; exit 75 ;;
+esac
 
 prev_image=$(sed -n 's/^APP_IMAGE=//p' "$ENV_FILE" | tail -n 1)
-prev_commit=$("$GIT" rev-parse HEAD)
+# The commit APP_IMAGE was built from; HEAD can be another one after a deploy that was cut off.
+prev_commit=$("$GIT" rev-parse --verify "${prev_image##*:}^{commit}" 2>/dev/null) || prev_commit=$("$GIT" rev-parse HEAD)
 [[ $prev_image =~ ^[A-Za-z0-9._/:-]+$ ]] || { log "APP_IMAGE in $ENV_FILE is missing or not a plain image reference"; exit 1; }
 
 "$GIT" fetch --quiet origin || { log "git fetch failed"; exit 75; }

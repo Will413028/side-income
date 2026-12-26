@@ -19,6 +19,8 @@
 - **手動回滾**：`sudo /opt/side-income/deploy/deploy.sh <前一版 sha>`。回滾會維持到 `main` 出現新 commit 為止。主機上保留現行與前一版的映像，回滾不需要下載。
 - **暫停**：`sudo systemctl stop side-income-deploy.timer`；恢復用 `start`。
 - **不自動部署的 migration**：含 `-- contract:` 的（刪欄、刪表）只發通知。確認正在跑的版本已不使用後，手動跑 `deploy.sh`。
+- 部署中途被中斷（重開機、逾時）時自動部署會停住並通知。確認網站正常或手動部署後，刪掉 `/var/lib/side-income-deploy/deploying` 恢復。
+- 每日執行還在跑時，`deploy.sh` 不會開始（exit 75），手動部署也一樣。
 - 通知：部署失敗或中途被中斷、版本等了超過 2 小時還沒部署、拒絕部署、systemd 單元檔需要重新安裝，以及每日執行時發現超過 2 小時沒有正常檢查。`/etc/side-income/deploy.env` 的 `NOTIFY_COMMAND` 是收一個訊息參數的程式，沒送達要以非 0 結束，下一輪會再送；沒設就只寫進 journal。
 - **首次啟用**：第一次發佈後，到 GitHub 的 `side-income-web` 套件設定把可見性改成 public（新套件預設私有），用未登入的 `docker manifest inspect ghcr.io/will413028/side-income-web:<sha>` 確認，再裝定時器。
 - 手動回滾到還沒有 `auto-deploy.sh` 的版本（2026-12-27 之前）會讓自動部署停住，因為定時器跑的是 checkout 裡的檔案；恢復時要手動部署一次新版。

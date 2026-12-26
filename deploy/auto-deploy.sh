@@ -35,7 +35,11 @@ app_image() { sed -n 's/^APP_IMAGE=//p' "$ENV_FILE" | tail -n 1; }
 # One file per message, kept until it is delivered; every run sends what is left.
 notify() {
   log "$*"
-  [[ -z $NOTIFY_COMMAND ]] || printf 'side-income: %s\n' "$*" >"$(mktemp "$STATE_DIR/unsent.XXXXXX")"
+  [[ -n $NOTIFY_COMMAND ]] || return 0
+  local file
+  if file=$(mktemp "$STATE_DIR/unsent.XXXXXX") && printf 'side-income: %s\n' "$*" >"$file"; then return 0; fi
+  # A full disk is a reason to tell, not to stay silent.
+  "$TIMEOUT" 30 "$NOTIFY_COMMAND" "side-income: $*" </dev/null || log "not delivered"
 }
 send() {
   local file
@@ -46,7 +50,7 @@ send() {
   done
 }
 # This commit is settled: say why and never try it again.
-settle() { write_state attempted "$target"; notify "$*"; }
+settle() { notify "$*"; write_state attempted "$target"; rm -f "$STATE_DIR/waiting"; }
 # Not deployed yet; tells once when that has lasted too long, whatever the reason.
 wait_more() {
   local sha since told
@@ -74,18 +78,20 @@ fi
 # A run that ends in an error is not a check, so check-stale tells when every run does.
 # shellcheck disable=SC2154
 trap 'status=$?; if ((status == 0)); then write_state checked "$NOW"; fi; send' EXIT
+# Without this a run killed by the unit's timeout reaches the EXIT trap with status 0.
+trap 'exit 143' TERM INT HUP
 
 cd "$REPO"
 image=$(app_image)
 deployed=$("$GIT" rev-parse --verify "${image##*:}^{commit}")
 
-# The last deploy was cut off (a reboot, the unit's timeout): its health was never confirmed. A person looks.
+# The last deploy was cut off (a reboot, the unit's timeout), so nobody knows whether APP_IMAGE works: it must not
+# become the next deploy's rollback target. Automatic deploys stop until a person removes the file.
 interrupted=$(read_state deploying)
 if [[ -n $interrupted ]]; then
-  "$GIT" checkout --quiet --detach "$deployed" # the compose file that goes with APP_IMAGE
   target=$interrupted
-  settle "部署 ${interrupted:0:7} 中途被中斷，APP_IMAGE 是 ${image}。請確認網站正常，再手動執行 deploy.sh"
-  rm -f "$STATE_DIR/deploying"
+  [[ $(read_state attempted) == "$target" ]] || settle "部署 ${target:0:7} 中途被中斷，自動部署已停住，APP_IMAGE 是 ${image}。確認網站正常（或手動執行 deploy.sh）後，刪除 $STATE_DIR/deploying 恢復"
+  exit 0
 fi
 
 "$GIT" fetch --quiet origin
@@ -128,6 +134,7 @@ if ((status != 0)); then
   exit 1
 fi
 write_state attempted "$target"
+rm -f "$STATE_DIR/waiting"
 
 # Unit files are installed by hand (docs/operations.md), so a change to one would otherwise be missed.
 for unit in deploy/systemd/*; do

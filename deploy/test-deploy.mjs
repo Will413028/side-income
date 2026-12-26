@@ -58,6 +58,7 @@ case "$1" in
   rev-parse)
     if [[ "$2" == --short ]]; then cut -c1-7 "${head}"
     elif [[ "$2" == --verify && "$3" == --quiet ]]; then [[ "$4" == refs/remotes/origin/dev* ]] && echo new5678full || exit 1
+    elif [[ "$2" == --verify && "$3" == old1234* ]]; then echo old1234full
     elif [[ "$2" == --verify ]]; then echo "\${3%^*}"
     else cat "${head}"; fi ;;
   checkout) echo "\${@: -1}" > "${head}" ;;
@@ -65,6 +66,7 @@ esac
 exit 0
 `,
     flock: "#!/bin/bash\nexit 0\n",
+    systemctl: "#!/bin/bash\necho \"${FAKE_DAILY:-inactive}\"\n",
   };
   for (const [name, body] of Object.entries(stubs)) {
     writeFileSync(join(dir, name), body);
@@ -73,8 +75,9 @@ exit 0
   return { dir, envFile, calls, head };
 }
 
-function run(extraEnv = {}, target = "new5678full", { scriptOnStdin = false, stealth = true } = {}) {
+function run(extraEnv = {}, target = "new5678full", { scriptOnStdin = false, stealth = true, startHead } = {}) {
   const ctx = setup({ stealth });
+  if (startHead) writeFileSync(ctx.head, `${startHead}\n`);
   const args = scriptOnStdin ? ["-s", target] : [script, target];
   const r = spawnSync("bash", args, {
     input: scriptOnStdin ? readFileSync(script, "utf8") : undefined,
@@ -135,6 +138,20 @@ test("a target commit without the stealth tier deploys without its image (rollba
   const r = run({}, undefined, { stealth: false });
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.calls, /stealth/);
+});
+
+test("does not start beside the daily run", () => {
+  for (const FAKE_DAILY of ["activating", "active", "deactivating"]) {
+    const r = run({ FAKE_DAILY });
+    assert.equal(r.status, 75);
+    assert.doesNotMatch(r.calls, /git checkout|docker/);
+  }
+});
+
+test("rolls the checkout back to APP_IMAGE's commit, also when a cut-off deploy left another one", () => {
+  const r = run({ FAKE_BAD: "side-income-web:new5678" }, undefined, { startHead: "cutoff9full" });
+  assert.equal(r.status, 1);
+  assert.equal(r.head, "old1234full");
 });
 
 test("a branch name deploys the fetched origin branch", () => {
