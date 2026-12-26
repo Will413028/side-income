@@ -310,6 +310,24 @@ describe("markup", () => {
     expect(renderToStaticMarkup(<JobList data={saved} />)).not.toContain("<form");
   });
 
+  it("skips on the detail page back to the list, at the next card; saving stays and keeps the way back", async () => {
+    const page = await listJobs(db, now, "candidates", 1);
+    const jobs = page.jobs.filter((j) => j.feedback === "neutral");
+    const unescape = (s: string) => s.replaceAll("&amp;", "&");
+    const href = unescape(renderToStaticMarkup(<JobList data={{ ...page, page: 2, jobs }} />).match(/<h3><a href="([^"]*)"/)![1]);
+    const from = new URL(href, "http://x").searchParams.get("from")!;
+    expect(from).toBe(`/?view=candidates&page=2#listing-${jobs[1].id}`);
+    const backs = (html: string) => Object.fromEntries([...html.matchAll(/name="value" value="([^"]*)"\/><input type="hidden" name="back" value="([^"]*)"/g)].map((m) => [m[1], unescape(m[2])]));
+    const html = renderToStaticMarkup(<JobDetail job={jobs[0]} from={from} />);
+    expect(backs(html)).toEqual({ interested: href, skipped: from });
+    expect(unescape(html)).toContain(`href="/?view=candidates&page=2#listing-${jobs[0].id}"`);
+    // Restoring stays on the listing; a link from anywhere but this site's list is not followed.
+    expect(backs(renderToStaticMarkup(<JobDetail job={{ ...jobs[0], skipped: true }} from={from} />)).restore).toBe(href);
+    for (const bad of [undefined, "https://evil.example/", "//evil.example", "/settings", "/?x\\y"]) {
+      expect(backs(renderToStaticMarkup(<JobDetail job={jobs[0]} from={bad} />)).skipped).toBe("/?view=candidates");
+    }
+  });
+
   it("shows the source's catalog label, not its name", async () => {
     expect((await jobDetail(db, now, await key("c000"))).sourceName).toBe("Jobicy");
   });
@@ -327,7 +345,7 @@ describe("markup", () => {
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toContain("javascript:");
     const list = renderToStaticMarkup(<JobList data={await listJobs(db, now, "candidates", 1)} />);
-    expect(list).toContain(`href="/jobs/${await key("liked")}"`);
+    expect(list).toContain(`href="/jobs/${await key("liked")}?from=`);
     expect(list).toContain('href="/?view=candidates&amp;page=2"');
   });
 });

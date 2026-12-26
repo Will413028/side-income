@@ -6,10 +6,10 @@ import { withPageLog } from "../../_lib/page-log";
 import { ContestDetail, JobDetail, NoticeLine, Shell } from "../../_lib/views";
 
 /** One branch per type: a type added to the loader does not compile until it has its own. */
-function view(detail: DetailView) {
+function view(detail: DetailView, from: string | undefined) {
   switch (detail.type) {
-    case "job": return { active: "jobs" as const, body: <JobDetail job={detail.job} /> };
-    case "contest": return { active: "contests" as const, body: <ContestDetail contest={detail.contest} /> };
+    case "job": return { active: "jobs" as const, body: <JobDetail job={detail.job} from={from} /> };
+    case "contest": return { active: "contests" as const, body: <ContestDetail contest={detail.contest} from={from} /> };
   }
 }
 
@@ -28,7 +28,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     if (e instanceof NotFound) notFound();
     throw e;
   }
-  const shown = view(detail);
+  const shown = view(detail, typeof search.from === "string" ? search.from : undefined);
   return <Shell active={shown.active}>
     <NoticeLine notice={typeof search.notice === "string" ? search.notice : undefined} />
     {shown.body}
