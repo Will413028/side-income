@@ -64,6 +64,13 @@
       "when": 1798097995885,
       "tag": "0008_registration_closes_at",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798315091333,
+      "tag": "0009_picks_and_applications",
+      "breakpoints": true
     }
   ]
 }

@@ -9,7 +9,7 @@
 **不做的事**：
 
 - 不寄信、不建每日摘要（D22）。程式裡沒有摘要與寄信功能，正式環境沒有寄送憑證；`RESEND_API_KEY` 只用來對 Resend Receiving 送 GET。
-- 不自動提案、不自動應徵、不做 CRM。沒有 LLM 或 AI 背景工作。
+- 不自動提案、不自動應徵、不做 CRM；投遞只留一筆輕量紀錄（[ADR](adr/2026-12-27-light-application-record.md)）。沒有 LLM 或 AI 背景工作。
 - 不跨來源合併職缺（D18）。
 - 不登入任何來源、不解 CAPTCHA、不換 IP、不用付費代理。
 
@@ -68,7 +68,8 @@ deploy/         compose、Dockerfile、systemd 單元、deploy.sh、auto-deploy.
 - `listings`：一筆職缺一列。身分是 `(source, external_id)`，唯一；`id` 是資料庫產生的代理主鍵（D10）。另存 `source_kept`（來源自己的規則留不留）、`hard_excluded` 等評估用欄位，以及 `first_seen_at`、`updated_at`、`last_seen_at`、`gone_at`。
 - `listing_versions`：信件職缺內容互相矛盾時的其他版本。
 - 機會類型（[機會類型計畫](plans/2026-11-20-opportunity-types.md) D1）：`listings`、`listing_versions` 都有 `opportunity_type`（預設 `job`）。一個來源只產一種類型（catalog 的 `opportunityType`）。清單與重新評估只處理映像認得的類型（`OPPORTUNITY_TYPES`），回滾後不碰新版寫入的其他類型；詳情頁 `/jobs/<id>` 與回饋寫入依該筆的類型處理，映像不認得的類型回 404。目前有 `job` 與 `contest`（競賽，步驟 5）。資料庫用 CHECK 只收 `ADMITTED_OPPORTUNITY_TYPES`（認得的類型加上預先放行的類型，目前沒有預先放行的），約束比寫入它的映像早一次部署上線（步驟 3）。契約 `ListingInput` 是依 `opportunity_type` 分的聯集，job 來源用 `JobInput`、競賽來源用 `ContestInput`；收案時一筆的類型和它來源的類型不同就拒收整批。競賽專用欄位（D5）：`registration_deadline`、`prize_text`、`online`、`invite_only`、`hackathon`，其他類型的列留空；競賽的 `deadline_*` 是投稿截止，`budget_*` 與 `currency` 是獎金金額。
-- `listing_feedback`、`listing_feedback_events`：收藏／略過狀態與其事件紀錄。
+- `listing_feedback`、`listing_feedback_events`：收藏／略過狀態與其事件紀錄。`skip_reason` 是目前這次略過的原因（可不填），狀態一改就清掉。
+- `listing_applications`：本人的投遞紀錄，一個職缺一筆（狀態、投遞日、備註、revision）。
 - `settings`：唯一一列的篩選設定。
 - `mail_messages`、`mail_cursors`：每封看過的信的處理結果、每個信箱的掃描位置。
 - `runs`、`run_sources`：每日執行與每個來源的結果。
@@ -86,7 +87,7 @@ deploy/         compose、Dockerfile、systemd 單元、deploy.sh、auto-deploy.
 
 ### 保留期
 
-`modules/listings/retention.ts`：連續 30 天（`RETENTION_DAYS`）沒有任何讀取看到的職缺刪除，時鐘是 `last_seen_at`。只刪「這 30 天內有成功讀取過」的來源的職缺，壞掉或停用的來源不會一次清空；有收藏／略過紀錄的職缺永遠不刪。版本與回饋事件隨職缺一起刪。`mail_messages` 同樣保留 30 天。
+`modules/listings/retention.ts`：連續 30 天（`RETENTION_DAYS`）沒有任何讀取看到的職缺刪除，時鐘是 `last_seen_at`。只刪「這 30 天內有成功讀取過」的來源的職缺，壞掉或停用的來源不會一次清空；有收藏／略過紀錄或投遞紀錄的職缺永遠不刪。版本與回饋事件隨職缺一起刪。`mail_messages` 同樣保留 30 天。
 
 ## 每日執行
 
@@ -131,12 +132,26 @@ deploy/         compose、Dockerfile、systemd 單元、deploy.sh、auto-deploy.
 - 檢視：候選、已收藏、已略過、全部。收藏或略過過的職缺，內容變了也留在它的檢視裡。
 - 競賽（`contest.ts`，機會類型計畫 D2、D3）：不評分、不分類、不讀設定。來源沒標示結束、還在來源的清單上、投稿截止沒過、沒被略過的是候選（競賽來源只列開放中的，結束的會從清單消失；完整讀取後不再出現的列有 `gone_at`，沒有可用截止日的競賽靠它判斷結束）；清單依投稿截止由近到遠，沒有可用截止日的排最後。只限受邀的競賽照樣顯示並標示。只有日期的截止日以台灣時間當天結束計算，和主辦單位實際的截止時刻可能差幾小時，早晚都有可能（主辦在台灣以東的時區，或截止時刻早於 UTC 16:00 時，會比實際晚），頁面有提示。獎金、截止日、地點、資格沒提供就是未知：沒有獎金欄不等於獎金 0，線上不代表不限地區。懸賞（Superteam Earn，機會類型計畫步驟 7，Will 2026-11-23）存成競賽：投稿截止就是懸賞截止，獎金是金額加代幣（`currency` 存代幣代號，例如 `USDC`，不是 ISO 幣別，不換算），只有固定獎金算金額；`extra.kind` 記 `bounty`，之後要分開篩選時用它。
 
+### 今日精選
+
+- `picks.ts`：首頁先列當天最多 10 筆。只用規則（Will 2026-12-27），看職稱、報酬、地點與發布時間；近 14 天發布或收到的職缺才進來。沒被選上不是排除，仍在候選。職缺沒寫的條件不當成不符，列在「先確認」。
+- 新鮮度以台灣時間當天為單位計算，名單不會隨時間變動。有投遞紀錄的職缺不再進精選。
+- 不存精選結果。當天收藏或略過的仍占名額並計入「已處理」，所以處理完就結束，不會一直補；當天有新收案時名單可能更新。
+- 時薪下限（設定 `min_hourly_usd`）與固定案下限用程式裡的概略匯率換算，只用來篩選，不顯示換算金額；不認得的幣別視為報酬未知。
+- 略過原因選「領域不符」的職缺，同一個英文字出現在至少 3 個不同職缺的職稱、且沒出現在收藏的職缺上，隔天起精選避開含那個字的職稱。其他原因只記錄。
+
+### 類似職缺
+
+同一來源與公司、職稱主體相同、內文開頭 80 字相同的職缺（同一則職缺依領域或城市重複刊登）在清單頁收成一張卡片，可一起略過；精選只給一個名額，其中一筆處理過，隔天起整組不再出現。只在顯示時分組，資料不合併，D18 不變。
+
 ## 不跨來源合併（D18）
 
 每筆職缺自成一筆，不做跨來源去重。2026-10-26 在舊資料上量到：既有的合併規則從未合併過任何兩筆，放寬規則又會誤併。觸發重新考慮的條件見[現況與待辦](implementation-plan.md)的延後項。
 
 ## 個人回饋與設定寫入
 
+- 略過、收藏後，清單頁提供復原（寫回前一個狀態）；網址帶的是職缺 id、寫入後的 revision 與原狀態，revision 對不上就拒絕。一次寫多筆時全部成功或全部不寫。
+- 投遞紀錄同樣用 revision 防過期覆寫；狀態是「已投」且投遞超過 7 天時標示可以追問。
 - 回饋三種：收藏（`interested`）、略過（`skipped`）、還原（`neutral`）。收藏只表示值得評估，不代表已投案。
 - 頁面渲染時帶上該職缺的回饋 revision 當 token；寫入時 revision 不同就拒絕（409），兩個分頁不會互相默默覆寫。每次接受的寫入追加一筆事件。
 - 設定同樣以 revision 防過期覆寫；設定只有一列，排序在查詢時讀，所以存設定不需要重算任何東西。
@@ -146,6 +161,8 @@ deploy/         compose、Dockerfile、systemd 單元、deploy.sh、auto-deploy.
 - 頁面全部在伺服器渲染，只輸出白名單欄位（`web/src/services/pages.ts`）。
 - 職缺網址是不可信資料：只有不帶帳密的 `https:` 連結才會變成可點的連結。
 - 寫入是一般的 HTML 表單。每個寫入請求先過 `web/src/app/_lib/guard.ts`：Origin 要和站台相同、Content-Type 要是 urlencoded 表單、body 有大小上限。唯一的例外是 `/sources/unstop/pages`：由腳本而不是頁面送 JSON，所以反過來拒絕瀏覽器送的請求（`_lib/source-pages.ts`）。寫入成功回 303 帶固定的通知代碼，頁面把代碼對到文字，不顯示網址裡的任意文字。
+- 鍵盤操作（`shortcuts.tsx`，唯一的 client component）只是按頁面上已有的按鈕；沒有 JavaScript 時所有功能照常。
+- 職缺首頁預設是今日精選（`?view=picks`），投遞紀錄在 `?view=applied`。
 - 清單頁 `/` 用 `?type=` 選機會類型（沒給就是職缺）；競賽有自己的分頁 `/?type=contest`，詳情與收藏／略過共用 `/jobs/<id>`。
 - `/healthz` 只檢查 Postgres 有回應，給 compose 的健康檢查用。
 - 職缺與信件內容永遠只是資料，不是給工具執行的指令。

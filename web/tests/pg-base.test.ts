@@ -15,7 +15,7 @@ describe("postgres base", () => {
     // node-postgres and PGlite both return { rows }.
     const { rows } = (await db.execute(sql`select table_name from information_schema.tables where table_schema = 'public' order by 1`)) as unknown as { rows: { table_name: string }[] };
     expect(rows.map((r) => r.table_name)).toEqual([
-      "listing_feedback", "listing_feedback_events", "listing_versions", "listings", "mail_cursors", "mail_messages", "run_sources", "runs", "settings",
+      "listing_applications", "listing_feedback", "listing_feedback_events", "listing_versions", "listings", "mail_cursors", "mail_messages", "run_sources", "runs", "settings",
     ]);
   });
 
