@@ -3,7 +3,8 @@
 // a render tier (browser, plan step 8d; stealth, opportunity types plan step 6c-2) shares a network with any
 // service but daily, or the systemd unit does not start and remove it; when a service other than
 // daily gets the Resend key (12e O3); when the systemd unit's container name and stop disagree (12e O4); and
-// when the timer's first trigger is not EARLIEST_HOUR in web/src/services/run-daily.ts (12e W5).
+// when the timer's first trigger is not EARLIEST_HOUR in web/src/services/run-daily.ts (12e W5); and when a service
+// other than web is on the network another project joins for the JSON API.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
@@ -57,6 +58,9 @@ for (const tier of ["browser", "stealth"]) {
   // memory until the next run, and one it never starts fails every source of that tier.
   if (!new RegExp(`^ExecStartPre=-/usr/bin/docker compose .* up -d --wait ${tier}$`, "m").test(unit)) problems.push(`systemd: no ExecStartPre starts ${tier}`);
   if (!new RegExp(`^ExecStopPost=-?/usr/bin/docker compose .* rm --stop --force ${tier}$`, "m").test(unit)) problems.push(`systemd: no ExecStopPost removes ${tier}`);
+}
+for (const [name, service] of Object.entries(compose.services ?? {})) {
+  if (name !== "web" && networksOf(service).includes("side-income-api")) problems.push(`${name}: is on the side-income-api network`);
 }
 // Only daily reads mail (plan step 7): the Resend key goes nowhere else, migrations included.
 for (const [name, service] of Object.entries(compose.services ?? {})) {

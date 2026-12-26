@@ -161,6 +161,7 @@ deploy/         compose、Dockerfile、systemd 單元、deploy.sh、auto-deploy.
 - 頁面全部在伺服器渲染，只輸出白名單欄位（`web/src/services/pages.ts`）。
 - 職缺網址是不可信資料：只有不帶帳密的 `https:` 連結才會變成可點的連結。
 - 寫入是一般的 HTML 表單。每個寫入請求先過 `web/src/app/_lib/guard.ts`：Origin 要和站台相同、Content-Type 要是 urlencoded 表單、body 有大小上限。唯一的例外是 `/sources/unstop/pages`：由腳本而不是頁面送 JSON，所以反過來拒絕瀏覽器送的請求（`_lib/source-pages.ts`）。寫入成功回 303 帶固定的通知代碼，頁面把代碼對到文字，不顯示網址裡的任意文字。
+- JSON API（`/api/*`，`_lib/api.ts`）給同一台 VM 上另一個專案的伺服器用：內容就是各頁面用的資料，寫入走同一組 service，revision 對不上一樣回 409。它經 Docker 網路 `side-income-api` 連 `http://side-income:3000/api`，這個網路上只有 `web`，連不到資料庫。寫入只收 JSON，並拒絕瀏覽器送的請求；沒有另外的憑證，因為 VM 上的程式本來就能寫入頁面的表單端點。內容裡的 `url` 是來源給的原值，沒有驗證：要當連結時，呼叫端得套用和 `views.tsx` 的 `safeUrl()` 相同的規則（只收不含帳密的 https）。
 - 鍵盤操作（`shortcuts.tsx`，唯一的 client component）只是按頁面上已有的按鈕；沒有 JavaScript 時所有功能照常。
 - 職缺首頁預設是今日精選（`?view=picks`），投遞紀錄在 `?view=applied`。
 - 清單頁 `/` 用 `?type=` 選機會類型（沒給就是職缺）；競賽有自己的分頁 `/?type=contest`，詳情與收藏／略過共用 `/jobs/<id>`。
