@@ -16,11 +16,11 @@
 - **資料**：Postgres，結構在 `web/src/db/pg/schema.ts`，migration 在 `web/drizzle-pg/`。
 - **每日收案**：VM 上的 systemd timer 跑 `web/scripts/daily.ts`（`deploy/systemd/`）；同一個台灣日期只執行一次，中斷的執行下次接著做完。
 - **來源**：公開 API／RSS／頁面；新系統已接的來源見 `web/src/modules/sources/catalog.ts`，逐站狀態見[平台接通主表](docs/platform-connectivity.md)。
-- **網頁**：`/` 清單、`/jobs/[id]` 詳情與收藏／略過、`/sources` 來源狀態、`/settings` 篩選設定、`/healthz` 健康檢查。
+- **網頁**：這個 app 沒有自己的頁面。另一個專案的網站經 `/api/*`（JSON）讀寫；另有 `/sources/unstop/pages`（匯入）與 `/healthz`（健康檢查）。
 
 ```text
 web/
-  src/app/                 頁面與 route：/、/jobs/[id]、/sources、/settings、/healthz
+  src/app/                 route：/api/*、/sources/unstop/pages、/healthz
   src/services/            組合多個模組的用例：收案、每日執行、頁面資料
   src/modules/
     listings/              職缺的輸入契約、身分 (source, external_id) 與收案寫入
@@ -51,7 +51,7 @@ pnpm test
 
 `pnpm test` 用行程內的 PGlite 測 Postgres 程式，不需要資料庫、憑證或網路帳號。
 
-`pnpm dev` 會在 `http://127.0.0.1:3347` 啟動網頁，但頁面需要 `DATABASE_URL` 指向一個 Postgres；目前沒有離線示範模式。資料庫容器只在 CI 或 VM 上跑，不在開發機上起。
+`pnpm dev` 會在 `http://127.0.0.1:3347` 啟動 API，但它需要 `DATABASE_URL` 指向一個 Postgres；目前沒有離線示範模式。資料庫容器只在 CI 或 VM 上跑，不在開發機上起。
 
 ## 驗證
 
