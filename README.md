@@ -62,13 +62,13 @@ pnpm check   # typecheck、boundaries、db:check（Postgres）、test、deploy/c
 pnpm build
 ```
 
-CI 另外對真的 Postgres 18 重跑 Postgres 測試（`TEST_PG_URL`），並建一次映像（不推送）。VM 上的部署用 `deploy/deploy.sh`（健康檢查失敗自動回前一版），見 [`deploy/README.md`](deploy/README.md) 與[操作手冊](docs/operations.md)的「自建 VM」。
+CI 另外對真的 Postgres 18 重跑 Postgres 測試（`TEST_PG_URL`），並建映像；`main` 的映像在全部檢查通過後發佈到 GHCR，VM 每 5 分鐘檢查一次並自動部署（`deploy/auto-deploy.sh`）。部署用 `deploy/deploy.sh`（健康檢查失敗自動回前一版），見 [`deploy/README.md`](deploy/README.md) 與[操作手冊](docs/operations.md)的「自建 VM」。
 
 測試全部使用合成資料。測試通過不代表可以改正式資料。
 
 ## 部署與操作
 
-VM 的部署、migration 規則與沒有備份時的影響，見[操作手冊](docs/operations.md)。每次正式部署都要先取得授權。
+VM 的部署、migration 規則與沒有備份時的影響，見[操作手冊](docs/operations.md)。合併 `dev`→`main` 就是正式部署，要先取得授權。
 
 ## 文件
 

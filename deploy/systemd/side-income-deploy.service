@@ -1,0 +1,18 @@
+# Automatic deploys of main (deploy/auto-deploy.sh). Install on the VM (root, with Will's authorization):
+#   install -m 0644 deploy/systemd/side-income-deploy.{service,timer} /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now side-income-deploy.timer
+[Unit]
+Description=side-income deploy of the newest main commit CI published
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# NOTIFY_COMMAND, the program that delivers a failure message; without it failures are only in the journal.
+EnvironmentFile=-/etc/side-income/deploy.env
+Environment=HOME=/root
+StateDirectory=side-income-deploy
+ExecStart=/opt/side-income/deploy/auto-deploy.sh
+# Pulls, the migration, and two health waits of 3 minutes when it rolls back.
+TimeoutStartSec=30min

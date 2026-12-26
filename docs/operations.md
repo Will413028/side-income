@@ -8,13 +8,29 @@
 
 ## 自建 VM
 
-在 VM 起容器、裝排程或設定 Tailscale Serve 都要先取得 Will 授權。VM 的檔案位置、env 檔與 Tailscale Serve 設定見 [`deploy/README.md`](../deploy/README.md)。每次在 VM 部署都要先取得 Will 授權。
+在 VM 起容器、裝排程或設定 Tailscale Serve 都要先取得 Will 授權。VM 的檔案位置、env 檔與 Tailscale Serve 設定見 [`deploy/README.md`](../deploy/README.md)。合併 `dev`→`main` 會自動部署，所以合併前要先取得 Will 授權；手動跑 `deploy.sh` 也一樣。
+
+### 自動部署
+
+`main` 有新 commit 時：CI 建映像並測試，全部 job 通過後才把三個映像以完整 commit sha 為名發佈到公開的 GHCR（`ghcr.io/will413028/side-income-web`）。VM 的 `side-income-deploy.timer` 每 5 分鐘跑一次 `deploy/auto-deploy.sh`，看到 `main` 最新 commit 的映像存在就呼叫 `deploy.sh`。VM 不需要 GitHub 憑證，CI 也連不進 VM。
+
+- 不部署的時候：台灣時間 08:45–09:30、10:45–11:05，以及每日執行還在跑時；時間過了自動接著做。
+- 每個 commit 只試一次，記在 `/var/lib/side-income-deploy/attempted`。失敗不會自己重試，查完原因後刪掉這個檔就會再試。網路、GHCR 或部署鎖的問題不算試過，下一輪再試。
+- **手動回滾**：`sudo /opt/side-income/deploy/deploy.sh <前一版 sha>`。回滾會維持到 `main` 出現新 commit 為止。主機上保留現行與前一版的映像，回滾不需要下載。
+- **暫停**：`sudo systemctl stop side-income-deploy.timer`；恢復用 `start`。
+- **不自動部署的 migration**：含 `-- contract:` 的（刪欄、刪表）只發通知。確認正在跑的版本已不使用後，手動跑 `deploy.sh`。
+- 部署中途被中斷（重開機、逾時）時自動部署會停住並通知。確認網站正常或手動部署後，刪掉 `/var/lib/side-income-deploy/deploying` 恢復。
+- 每日執行還在跑時，`deploy.sh` 不會開始（exit 75），手動部署也一樣。
+- 通知：部署失敗或中途被中斷、版本等了超過 2 小時還沒部署、拒絕部署、systemd 單元檔需要重新安裝，以及每日執行時發現超過 2 小時沒有正常檢查。`/etc/side-income/deploy.env` 的 `NOTIFY_COMMAND` 是收一個訊息參數的程式，沒送達要以非 0 結束，下一輪會再送；沒設就只寫進 journal。
+- **首次啟用**：第一次發佈後，到 GitHub 的 `side-income-web` 套件設定把可見性改成 public（新套件預設私有），用未登入的 `docker manifest inspect ghcr.io/will413028/side-income-web:<sha>` 確認，再裝定時器。
+- 手動回滾到還沒有 `auto-deploy.sh` 的版本（2026-12-27 之前）會讓自動部署停住，因為定時器跑的是 checkout 裡的檔案；恢復時要手動部署一次新版。
+- 記錄：`journalctl -u side-income-deploy`。
 
 ### 部署
 
-以 root 執行 `/opt/side-income/deploy/deploy.sh <sha 或 origin 的分支名>`（commit 先在 CI 綠燈；分支名一律解析成剛 fetch 的 `origin/<分支>`）。同時只能有一個部署（`flock` 鎖 env 檔旁的 `.lock`）。腳本用的是**目前** checkout 裡的版本：改 `deploy.sh` 本身的 commit，從下一次部署才生效。它依序：
+自動部署呼叫的就是這支腳本；手動時以 root 執行 `/opt/side-income/deploy/deploy.sh <sha 或 origin 的分支名>`（commit 要在 `main` 上而且已發佈映像，或映像還在主機上；分支名一律解析成剛 fetch 的 `origin/<分支>`）。同時只能有一個部署（`flock` 鎖 env 檔旁的 `.lock`）。腳本用的是**目前** checkout 裡的版本：改 `deploy.sh` 本身的 commit，從下一次部署才生效。它依序：
 
-1. 把 checkout 切到該 commit（detached），建映像 `side-income-web:<短 sha>`。
+1. 把 checkout 切到該 commit（detached），從 GHCR 拉三個映像並標成 `side-income-web:<短 sha>`（以及 `-browser`、`-stealth`）；已在主機上的不拉。拉不到就停，什麼都沒動，以 exit 75 結束。
 2. 用**新**映像跑 `migrate-pg`。失敗就停：env 檔的 `APP_IMAGE` 和正在跑的 `web` 都沒動，checkout 切回原本的 commit。drizzle 把所有待套的 migration 放在同一個交易裡，失敗時結構維持原樣。
 3. 把 `APP_IMAGE` 改成新 tag、重建 `web`，等 compose 的健康檢查（`/healthz`，最多 180 秒）。
 4. 重建失敗或不健康就把 `APP_IMAGE` 和 checkout 改回前一個、重建 `web`，以 exit 1 結束。`web` 與 `daily` 讀同一個 `APP_IMAGE`，所以回滾兩者一起回去。

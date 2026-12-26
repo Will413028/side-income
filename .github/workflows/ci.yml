@@ -11,6 +11,9 @@ on:
 permissions:
   contents: read
 
+env:
+  REGISTRY: ghcr.io/will413028/side-income-web
+
 jobs:
   web:
     if: github.event_name != 'schedule'
@@ -84,9 +87,12 @@ jobs:
 
   image:
     if: github.event_name != 'schedule'
-    # The application image builds and starts on arm64, the VM's architecture (not pushed; the VM
-    # builds its own from a checkout).
+    # The images build and start on arm64, the VM's architecture. On a push to main they are pushed as
+    # candidates (ci-<sha>); publish gives them the name the VM looks for once every job passed.
     runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      packages: write # used only by the last step, on a push to main
     steps:
       - uses: actions/checkout@v5
       - run: docker build -f deploy/web.Dockerfile -t side-income-web:ci web
@@ -155,6 +161,16 @@ jobs:
           render "$page/" 60000 "" -o /dev/null -D - | grep -qi '^x-upstream-status: 200'
       - if: failure()
         run: docker logs stealth || true
+      - name: Push the candidates
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          for suffix in "" -browser -stealth; do
+            docker tag "side-income-web:ci$suffix" "$REGISTRY:ci-$GITHUB_SHA$suffix"
+            docker push --quiet "$REGISTRY:ci-$GITHUB_SHA$suffix"
+          done
 
   gate:
     # The only required check on main: it passes when every other job in this workflow succeeded or was skipped.
@@ -171,4 +187,24 @@ jobs:
         run: |
           for r in $RESULTS; do
             case "$r" in success|skipped) ;; *) echo "a needed job ended with: $r"; exit 1 ;; esac
+          done
+
+  publish:
+    # The go-ahead for deploy/auto-deploy.sh: the VM deploys a main commit when its image exists under the
+    # commit's own name. The images are the ones the image job tested, renamed, not built again.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [gate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      packages: write
+    steps:
+      - name: Name the tested images after the commit
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<<"$TOKEN"
+          # The app image last: the VM takes it as "all three exist".
+          for suffix in -browser -stealth ""; do
+            docker buildx imagetools create --tag "$REGISTRY:$GITHUB_SHA$suffix" "$REGISTRY:ci-$GITHUB_SHA$suffix"
           done

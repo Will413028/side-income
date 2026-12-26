@@ -2,7 +2,7 @@
 
 本頁只寫現在的狀態與還沒做的事。過程、驗收證據與每個決定的理由在[自建重構計畫](plans/2026-11-15-self-hosted-rebuild.md)；更早的 Vercel／D1 系統與 Python 系統只留在 git 歷史與[舊遷移計畫](plans/2026-10-23-nextjs-vercel-migration.md)（只當紀錄）。
 
-## 現況（2026-11-20）
+## 現況（2026-12-27）
 
 - 正式系統是自建 VM 上的 `web/` 加 Postgres（Docker Compose），只經 Tailscale 可達；每日執行由 systemd timer 在台灣時間 09:00、11:00 啟動。架構見[設計](design.md)，部署與操作見[操作手冊](operations.md)。
 - 2026-11-17 切換（計畫步驟 10）；舊的 Vercel 專案、D1 資料庫與 GitHub 的 D1 secrets 已在 2026-11-18 退役（退役紀錄，見計畫步驟 10）。
