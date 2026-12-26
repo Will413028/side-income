@@ -310,6 +310,39 @@ describe("markup", () => {
     expect(renderToStaticMarkup(<JobList data={saved} />)).not.toContain("<form");
   });
 
+  it("skips on the detail page back to the list, at the next card; saving stays and keeps the way back", async () => {
+    const page = await listJobs(db, now, "candidates", 1);
+    const jobs = page.jobs.filter((j) => j.feedback === "neutral");
+    const unescape = (s: string) => s.replaceAll("&amp;", "&");
+    const href = unescape(renderToStaticMarkup(<JobList data={{ ...page, page: 2, jobs }} />).match(/<h3><a href="([^"]*)"/)![1]);
+    const params = new URL(href, "http://x").searchParams, origin = { from: params.get("from")!, next: params.get("next")! };
+    expect(origin).toEqual({ from: "/?view=candidates&page=2", next: `/?view=candidates&page=2#listing-${jobs[1].id}` });
+    const field = (html: string, value: string, name: string) => {
+      const found = html.match(/<form.*?<\/form>/g)!.find((f) => f.includes(`name="value" value="${value}"`))!.match(new RegExp(`name="${name}" value="([^"]*)"`));
+      return found && unescape(found[1]);
+    };
+    const html = renderToStaticMarkup(<JobDetail job={jobs[0]} origin={origin} />);
+    expect([field(html, "interested", "back"), field(html, "interested", "next")]).toEqual([href, null]);
+    expect([field(html, "skipped", "back"), field(html, "skipped", "next")]).toEqual([href, origin.next]);
+    expect(unescape(html)).toContain(`href="/?view=candidates&page=2#listing-${jobs[0].id}"`);
+    // A saved skip goes on to the next card; a refused one (the token is now stale) returns to the listing.
+    const skip = () => handleFeedback(form(`/jobs/${jobs[0].id}/feedback`, ["token", "value", "back", "next"].map((n) => [n, field(html, "skipped", n)!])), String(jobs[0].id), deps());
+    expect((await skip()).headers.get("location")).toBe(`/?view=candidates&page=2&notice=skipped#listing-${jobs[1].id}`);
+    const refused = await skip();
+    expect(refused.status).toBe(409);
+    expect(unescape(await refused.text())).toContain(`href="${href}"`);
+    const restore = renderToStaticMarkup(<JobDetail job={{ ...jobs[0], skipped: true }} origin={origin} />);
+    expect([field(restore, "restore", "back"), field(restore, "restore", "next")]).toEqual([href, null]);
+    // The only card of a later page: skipping leaves for the page before, the link back does not.
+    const only = unescape(renderToStaticMarkup(<JobList data={{ ...page, page: 3, jobs: jobs.slice(0, 1) }} />).match(/<h3><a href="([^"]*)"/)![1]);
+    const lone = new URL(only, "http://x").searchParams;
+    expect([lone.get("from"), lone.get("next")]).toEqual(["/?view=candidates&page=3", "/?view=candidates&page=2"]);
+    // A link from anywhere but this site's list is not followed.
+    for (const bad of [undefined, "https://evil.example/", "//evil.example", "/settings", "/?x\\y"]) {
+      expect(field(renderToStaticMarkup(<JobDetail job={jobs[0]} origin={{ from: bad, next: bad }} />), "skipped", "next")).toBe("/?view=candidates");
+    }
+  });
+
   it("shows the source's catalog label, not its name", async () => {
     expect((await jobDetail(db, now, await key("c000"))).sourceName).toBe("Jobicy");
   });
@@ -327,7 +360,7 @@ describe("markup", () => {
     expect(html).toContain("&lt;script&gt;");
     expect(html).not.toContain("javascript:");
     const list = renderToStaticMarkup(<JobList data={await listJobs(db, now, "candidates", 1)} />);
-    expect(list).toContain(`href="/jobs/${await key("liked")}"`);
+    expect(list).toContain(`href="/jobs/${await key("liked")}?from=`);
     expect(list).toContain('href="/?view=candidates&amp;page=2"');
   });
 });
