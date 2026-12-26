@@ -8,7 +8,7 @@ import { ContestDetail, JobDetail, NoticeLine, Shell, type Origin } from "../../
 /** One branch per type: a type added to the loader does not compile until it has its own. */
 function view(detail: DetailView, origin: Origin) {
   switch (detail.type) {
-    case "job": return { active: "jobs" as const, body: <JobDetail job={detail.job} origin={origin} /> };
+    case "job": return { active: "jobs" as const, body: <JobDetail job={detail.job} origin={origin} application={detail.application} today={detail.today} /> };
     case "contest": return { active: "contests" as const, body: <ContestDetail contest={detail.contest} origin={origin} /> };
   }
 }

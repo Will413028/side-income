@@ -16,7 +16,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({ maxWeeklyHou
 export async function readSettings(db: PgDb): Promise<{ revision: number; settings: Settings }> {
   const [row] = await db.select().from(settings).where(eq(settings.id, 1));
   return row
-    ? { revision: row.revision, settings: { maxWeeklyHours: row.maxWeeklyHours, minFixedTwd: row.minFixedTwd, categories: row.categories as Settings["categories"] } }
+    ? { revision: row.revision, settings: { maxWeeklyHours: row.maxWeeklyHours, minFixedTwd: row.minFixedTwd, minHourlyUsd: row.minHourlyUsd, categories: row.categories as Settings["categories"] } }
     : { revision: 0, settings: { ...DEFAULT_SETTINGS, categories: [...DEFAULT_SETTINGS.categories] } };
 }
 

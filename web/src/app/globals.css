@@ -31,3 +31,23 @@ table{border-collapse:collapse;width:100%;background:var(--paper);font-size:12px
 th,td{border-bottom:1px solid var(--line);padding:8px 10px;text-align:left;vertical-align:top}
 .discovery-actions{display:flex;gap:8px}
 .discovery-actions form{margin:0}
+.card-actions{display:flex;gap:6px}
+.notice-undo{position:sticky;top:8px;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;border:1px solid var(--line)}
+.notice-undo form{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0}
+.notice-undo .outline-button{padding:5px 10px}
+.notice-undo~* .job-card{scroll-margin-top:110px}
+.keys-hint{margin:0 0 12px}
+@media(hover:none){.keys-hint{display:none}}
+.job-card .pick-line{margin:0 0 6px;color:var(--ink)}
+.pick-line strong{color:var(--green);margin-right:8px}
+.similar{position:relative;font-size:11px;margin-top:10px}
+.similar summary{cursor:pointer;color:var(--muted)}
+.similar ul{margin:6px 0 0;padding-left:18px}
+.application{border:1px solid var(--line);border-radius:9px;padding:14px;margin:16px 0}
+.application h3{margin-top:0}
+.application-fields{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:10px}
+.application-fields label{display:flex;flex-direction:column;gap:4px;font-size:11px;color:var(--muted)}
+.application-fields input,.application-fields select{padding:8px;border:1px solid var(--line);border-radius:6px;background:white;color:var(--ink);font:inherit}
+.application-note{flex:1;min-width:200px}
+.application .outline-button{margin-right:8px}
+.follow-up,.job-card .follow-up{color:var(--orange);font-weight:600}

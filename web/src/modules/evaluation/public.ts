@@ -6,3 +6,4 @@ export { deadlineAt, type Deadline, type Kind, type Listing } from "./listing";
 export { byRank, excluded, expired, optionTenths, rank, type FeedbackState, type Rankable, type RankFacts, type Ranked, type Settings } from "./rank";
 export { evaluatorFor, type Evaluator } from "./registry";
 export { taipeiDayAfter } from "./time";
+export { choosePicks, PICKS, readPickRows, similarKey, type Pick, type PickRow } from "./picks";

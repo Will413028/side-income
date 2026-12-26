@@ -14,6 +14,9 @@ export const KINDS = ["fixed", "hourly", "contract", "full_time"] as const;
 /** How a deadline was given (plan D8): a date, an instant, a local time without a zone, or text that is not a date. */
 export const DEADLINE_KINDS = ["date", "instant", "no_timezone", "invalid"] as const;
 export const FEEDBACK_STATES = ["neutral", "interested", "skipped"] as const;
+/** Why the person skipped a listing, when they said so. */
+export const SKIP_REASONS = ["field", "pay", "full_time", "region", "other"] as const;
+export const APPLICATION_STATUSES = ["applied", "interviewing", "closed"] as const;
 /**
  * The opportunity types this image knows (opportunity types plan D1). A row of a type not listed here was
  * written by a newer image; this one never reads, ranks or re-evaluates it.
@@ -171,6 +174,12 @@ export const listingFeedback = pgTable("listing_feedback", {
   state: text("state", { enum: FEEDBACK_STATES }).notNull(),
   revision: integer("revision").notNull(),
   updatedAt: at("updated_at").notNull().defaultNow(),
+  /**
+   * Of the current skip only. No CHECK: adding one to an existing table is refused for the previous image's
+   * sake (deploy/check-migrations.mjs); readers treat a value they do not know as no reason. An image from
+   * before this column leaves an old reason behind when it changes the state, so read it with state = skipped.
+   */
+  skipReason: text("skip_reason", { enum: SKIP_REASONS }),
 }, (t) => [
   check("listing_feedback_state", oneOf(t.state, FEEDBACK_STATES)),
   check("listing_feedback_revision", sql`${t.revision} > 0`),
@@ -189,6 +198,21 @@ export const listingFeedbackEvents = pgTable("listing_feedback_events", {
   check("listing_feedback_events_revision", sql`${t.revision} > 0`),
 ]);
 
+/** The person's own note that they applied to a listing: one small row each, not a CRM (ADR 2026-12-27). */
+export const listingApplications = pgTable("listing_applications", {
+  listingId: integer("listing_id").primaryKey().references(() => listings.id, { onDelete: "cascade" }),
+  status: text("status", { enum: APPLICATION_STATUSES }).notNull(),
+  /** The day they applied, in Taiwan time. */
+  appliedOn: date("applied_on").notNull(),
+  note: text("note").notNull().default(""),
+  revision: integer("revision").notNull(),
+  updatedAt: at("updated_at").notNull().defaultNow(),
+}, (t) => [
+  check("listing_applications_status", oneOf(t.status, APPLICATION_STATUSES)),
+  check("listing_applications_note", sql`char_length(${t.note}) <= 500`),
+  check("listing_applications_revision", sql`${t.revision} > 0`),
+]);
+
 /** The one settings row; absent means the defaults at revision 0. */
 export const settings = pgTable("settings", {
   id: smallint("id").primaryKey(),
@@ -196,6 +220,8 @@ export const settings = pgTable("settings", {
   maxWeeklyHours: smallint("max_weekly_hours"),
   minFixedTwd: integer("min_fixed_twd").notNull(),
   categories: text("categories").array().notNull(),
+  /** The lowest hourly rate the daily picks show, in USD; null is no floor. Range checked by validSettings. */
+  minHourlyUsd: integer("min_hourly_usd"),
 }, (t) => [
   check("settings_singleton", sql`${t.id} = 1`),
   check("settings_revision", sql`${t.revision} > 0`),

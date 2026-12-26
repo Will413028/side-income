@@ -5,7 +5,7 @@ import { pruneMailMessages, SOURCES, type SourceSettings } from "@/modules/sourc
 import { FetchError } from "@/platform/fetch";
 import { collectSource, type SourceRun } from "./collect";
 import { countsOf, errorCode, errorKind } from "./source-run";
-import { listJobs } from "./pages";
+import { listJobs, listPicks } from "./pages";
 
 // The daily run of the new system (plan step 6): claim the Asia/Taipei day, run each enabled source in
 // catalog order, record each in run_sources, prune, time the list page, finish. A rerun the same day skips
@@ -90,7 +90,9 @@ async function runOpened(db: PgDb, deps: DailyDeps, localDate: string, runId: nu
     counts.mailPruned = await pruneMailMessages(db, now);
     const t0 = performance.now();
     await listJobs(db, now, "candidates", 1);
-    counts.listMs = Math.round(performance.now() - t0);
+    const t1 = performance.now();
+    await listPicks(db, now);
+    counts.listMs = Math.round(Math.max(t1 - t0, performance.now() - t1)); // the slower of the two list pages
   } catch (e) {
     reason = `after_sources_failed: ${errorCode(e)}`;
   }

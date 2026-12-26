@@ -45,7 +45,7 @@ describe("saveSettings", () => {
     await expect(saveSettings(db, 0, s)).rejects.toBeInstanceOf(Conflict);
     await expect(saveSettings(db, 2, s)).rejects.toBeInstanceOf(Conflict);
     expect(await saveSettings(db, 1, { ...s, maxWeeklyHours: null })).toBe(2);
-    expect(await readSettings(db)).toEqual({ revision: 2, settings: { ...s, maxWeeklyHours: null, categories: ["AI agent"] } });
+    expect(await readSettings(db)).toEqual({ revision: 2, settings: { ...s, maxWeeklyHours: null, minHourlyUsd: null, categories: ["AI agent"] } });
   });
 
   it("lets only one of two first saves through", async () => {
@@ -55,7 +55,7 @@ describe("saveSettings", () => {
   });
 
   it("checks the old preferences() ranges", () => {
-    for (const bad of [{ maxWeeklyHours: 0 }, { maxWeeklyHours: 169 }, { maxWeeklyHours: 2.5 }, { minFixedTwd: -1 }, { minFixedTwd: 10_000_001 },
+    for (const bad of [{ maxWeeklyHours: 0 }, { maxWeeklyHours: 169 }, { maxWeeklyHours: 2.5 }, { minFixedTwd: -1 }, { minHourlyUsd: 0 }, { minHourlyUsd: 1001 }, { minFixedTwd: 10_000_001 },
       { categories: [] }, { categories: ["設計"] }, { categories: ["AI agent", "AI agent"] }]) {
       expect(() => validSettings({ ...s, ...bad } as never), JSON.stringify(bad)).toThrow(InvalidSettings);
     }
