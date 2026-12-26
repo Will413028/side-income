@@ -8,7 +8,7 @@ let id = 0;
 const row = (changes: Partial<PickRow> = {}): PickRow => ({
   id: ++id, source: "x", title: "Python API developer", company: null, description: null, kind: "contract", currency: null, budgetMin: null, budgetMax: null,
   location: null, taiwanEligible: null, firstSeenAt: now, fingerprint: `f${id}`, weeklyHours: null, category: "後端／API", categoryScore: 75, hardExcluded: false,
-  confirmedBase: 0, fixedTwdMax: null, publishedAt: now, deadlineAt: null, feedback: "neutral", feedbackAt: null, skipReason: null, appliedAt: null, eligible: true, ...changes,
+  confirmedBase: 0, fixedTwdMax: null, publishedAt: now, deadlineAt: null, feedback: "neutral", feedbackAt: null, skipReason: null, appliedOn: null, eligible: true, ...changes,
 });
 const picked = (...rows: PickRow[]) => choosePicks(rows, settings, now).picks.map((p) => p.id);
 const acted = (at: string, feedback: "skipped" | "interested" = "skipped") => ({ feedback, feedbackAt: new Date(at) });
@@ -30,6 +30,11 @@ describe("daily picks", () => {
     expect(picks[0]).toMatchObject({ why: "職稱提到 Python、API，兩天內發布", ask: "報酬多少、台灣能不能接" });
     expect(picked(row({ kind: null, title: "Part-time Python API developer" }))).toHaveLength(1);
     expect(picked(row({ title: "Python API developer, India or Worldwide" }))).toHaveLength(1);
+  });
+
+  it("keeps a hybrid job in Taiwan and leaves out one elsewhere", () => {
+    expect(picked(row({ location: "Taipei (Hybrid)" }))).toHaveLength(1);
+    expect(picked(row({ location: "Singapore (Hybrid)" }))).toEqual([]);
   });
 
   it("puts a well-paid job before a small one", () => {
@@ -58,7 +63,10 @@ describe("daily picks", () => {
   it("does not spend a place on a job that could not be a pick, and leaves out one applied to", () => {
     const rows = Array.from({ length: PICKS }, () => row());
     expect(choosePicks([row({ ...acted("2026-12-27T01:00:00Z"), eligible: false }), ...rows], settings, now)).toMatchObject({ handled: 0, picks: { length: PICKS } });
-    expect(picked(row({ appliedAt: new Date("2026-12-20T00:00:00Z") }))).toEqual([]);
+    const applied = row({ appliedOn: "2026-12-20" });
+    // Also when it is skipped today: the application is from an earlier day.
+    for (const r of [applied, { ...applied, ...acted("2026-12-27T01:00:00Z") }]) expect(choosePicks([r, ...rows], settings, now)).toMatchObject({ handled: 0, picks: { length: PICKS } });
+    expect(choosePicks([row({ appliedOn: "2026-12-27" })], settings, now)).toEqual({ handled: 1, picks: [] });
   });
 
   it("gives similar postings one place, and none once one of them was skipped", () => {
@@ -67,7 +75,8 @@ describe("daily picks", () => {
     expect(picked(one("Physics"), one("Networks"))).toHaveLength(1);
     expect(picked(one("Physics", acted("2026-12-20T00:00:00Z")), one("Networks"))).toEqual([]);
     expect(picked(one("Physics"), row({ title: "AI Data Engineer, Physics", description }))).toHaveLength(2);
-    for (const [a, b] of [["(Remote) Python API developer", "(Remote) Rust API developer"], ["Contract: Python API developer", "Contract: Rust API developer"]]) {
+    for (const [a, b] of [["(Remote) Python API developer", "(Remote) Rust API developer"], ["Contract: Python API developer", "Contract: Rust API developer"],
+      ["Remote contract: Python API developer", "Remote contract: Rust API developer"], ["[Java] Backend developer", "[Golang] Backend developer"]]) {
       expect(picked(row({ title: a, description }), row({ title: b, description })), a).toHaveLength(2);
     }
     expect(picked(row({ description: "Short" }), row({ description: "Short" }))).toHaveLength(2);

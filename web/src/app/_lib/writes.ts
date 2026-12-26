@@ -30,6 +30,8 @@ const STATES: Record<string, FeedbackState> = { n: "neutral", i: "interested", s
 const MAX_ITEMS = 50; // a list page's cards, so a folded group always fits
 
 export const itemText = (i: Item) => `${i.id}.${i.token}.${i.state[0]}${i.state === "skipped" && i.reason ? `-${i.reason}` : ""}`;
+/** Between the items of an undo link: a character no item has. */
+export const UNDO_SEPARATOR = "~";
 const ITEM = new RegExp(`^([1-9][0-9]{0,9})\\.([0-9]{1,9})\\.([nis])(?:(?<=s)-(${SKIP_REASONS.join("|")}))?$`);
 /** The items of an undo link or a form's fields; null when any part is not one. */
 export function itemsOf(texts: readonly string[]): Item[] | null {
@@ -141,7 +143,7 @@ function seeOther(back: string, notice: Notice, undo: Item[] = []): Response {
   // Only the list page offers it: a detail page has the opposite button in place.
   // `at` repeats the card the page opens at: a server never sees the hash, and giving a reason returns there too.
   if (undo.length && url.pathname === "/") {
-    url.searchParams.set("undo", undo.map(itemText).join("_"));
+    url.searchParams.set("undo", undo.map(itemText).join(UNDO_SEPARATOR));
     const at = /^#listing-([1-9][0-9]{0,9})$/.exec(url.hash)?.[1];
     if (at) url.searchParams.set("at", at);
   }

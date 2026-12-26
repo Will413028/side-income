@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { eq, sql } from "drizzle-orm";
 import type { PgDb } from "@/db/pg/client";
-import { listingFeedback, listingFeedbackEvents } from "@/db/pg/schema";
+import { listingFeedback, listingFeedbackEvents, SKIP_REASONS } from "@/db/pg/schema";
 import { readSettings } from "@/modules/evaluation/public";
 import { intakeListings, listingBy } from "@/modules/listings/public";
 import { saveApplication, setFeedback } from "@/modules/review/public";
@@ -400,16 +400,16 @@ describe("picks, undo, reasons and applications", () => {
     expect((await handleSkipReason(form("/feedback/reason", [...fieldsOf(reason!), ["reason", "pay"]]), deps())).status).toBe(409);
   });
 
-  it("returns to the same card after a reason, and an undone restore brings the reason back", async () => {
+  it.each(SKIP_REASONS)("returns to the same card after a reason, and an undone restore brings %s back", async (given) => {
     const id = Number(await key("c000")), next = await key("c001");
     const post = (token: string, value: string) => handleFeedback(form(`/jobs/${id}/feedback`, [["token", token], ["value", value], ["back", `/?view=candidates#listing-${next}`]]), String(id), deps());
     const reason = forms(renderToStaticMarkup(<NoticeLine {...landing(await post("0", "skipped"))} />))[1]!;
-    const reasoned = await handleSkipReason(form("/feedback/reason", [...fieldsOf(reason), ["reason", "field"]]), deps());
+    const reasoned = await handleSkipReason(form("/feedback/reason", [...fieldsOf(reason), ["reason", given]]), deps());
     expect(new URL(reasoned.headers.get("location")!, "http://x").hash).toBe(`#listing-${next}`);
     const undo = forms(renderToStaticMarkup(<NoticeLine {...landing(await post("1", "restore"))} />))[0]!;
     expect((await rowOf(id)).skipReason).toBeNull();
     await handleFeedbackItems(form("/feedback", fieldsOf(undo)), deps());
-    expect(await rowOf(id)).toMatchObject({ state: "skipped", skipReason: "field" });
+    expect(await rowOf(id)).toMatchObject({ state: "skipped", skipReason: given });
   });
 
   it("saves from the only card of a later page without leaving that page", async () => {
@@ -435,7 +435,7 @@ describe("picks, undo, reasons and applications", () => {
     const again = renderToStaticMarkup(<JobList data={{ ...page, jobs: rest }} />);
     expect(again.match(/<article/g)).toHaveLength(2);
     const res = await handleFeedbackItems(form("/feedback", fieldsOf(forms(again).find((f) => f.includes("略過這 2 筆"))!)), deps());
-    expect(landing(res).undo!.split("_")).toHaveLength(2);
+    expect(landing(res).undo!.split("~")).toHaveLength(2);
     expect((await listJobs(db, now, "skipped", 1)).jobs).toHaveLength(3);
   });
 
@@ -445,7 +445,7 @@ describe("picks, undo, reasons and applications", () => {
       expect((await handleFeedbackItems(form("/feedback", [["value", "skipped"], ...fields]), deps())).status).toBe(400);
     }
     expect((await handleSkipReason(form("/feedback/reason", [["item", `${id}.1.n`], ["reason", "evil"]]), deps())).status).toBe(400);
-    expect(renderToStaticMarkup(<NoticeLine notice="skipped" undo="1.1.n_<b>" />)).not.toContain("<form");
+    expect(renderToStaticMarkup(<NoticeLine notice="skipped" undo="1.1.n~<b>" />)).not.toContain("<form");
   });
 
   it("keeps an application, marks it after seven days without an answer, and removes it", async () => {

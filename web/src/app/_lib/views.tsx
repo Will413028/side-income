@@ -2,7 +2,7 @@ import type { View } from "@/modules/evaluation/public";
 import type { ApplicationView, AppliedView, ContestFields, ContestListView, ContestView, PageView, PicksView, JobFields, JobView, ListView, Plain, SettingsView, SourcesView, StaleRun } from "@/services/pages";
 import { LIST_BUDGET_MS, STALE_RUN_HOURS } from "@/services/pages";
 import { safePath } from "./guard";
-import { itemsOf, itemText, NOTICES, type Notice } from "./writes";
+import { itemsOf, itemText, NOTICES, UNDO_SEPARATOR, type Notice } from "./writes";
 
 // The pages' markup (plan step 11), synchronous and props-only so tests can render it with
 // renderToStaticMarkup. Every write is a plain form posted to a route that runs the guard.
@@ -65,7 +65,7 @@ export function Shell({ active, children }: { active: "jobs" | "contests" | "set
 export function NoticeLine({ notice, undo, at, back = "/" }: { notice: string | undefined; undo?: string; at?: string; back?: string }) {
   const message = notice && Object.hasOwn(NOTICES, notice) ? NOTICES[notice as Notice] : null;
   if (!message) return null;
-  const items = undo ? itemsOf(undo.split("_")) : null;
+  const items = undo ? itemsOf(undo.split(UNDO_SEPARATOR)) : null;
   if (!items) return <p role="status" className="notice">{message}</p>;
   const fields = <>{items.map((i) => <input key={i.id} type="hidden" name="item" value={itemText(i)} />)}</>;
   return <div role="status" className="notice notice-undo">

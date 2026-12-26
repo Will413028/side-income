@@ -20,8 +20,8 @@ export type PickRow = RankFacts & {
   id: number; source: string; title: string; company: string | null; description: string | null; kind: string | null; currency: string | null;
   budgetMin: number | null; budgetMax: number | null; location: string | null; taiwanEligible: boolean | null; firstSeenAt: Date;
   feedback: FeedbackState; feedbackAt: Date | null; skipReason: string | null;
-  /** When the person last changed their application record of it; null without one. */
-  appliedAt: Date | null;
+  /** The day of the person's application (YYYY-MM-DD, Taiwan); null without one. */
+  appliedOn: string | null;
   /** Recent and shown by its source, as a pick must be; a job acted on is read whatever its age. */
   eligible: boolean;
 };
@@ -36,8 +36,8 @@ const OTHER_WORK = word("marketing", "marketers?", "sales", "partners?", "partne
   "interview", "mentorship", "manager", "administrator", "recruiter", "scada", "firmware", "bdm", "sell", "php", "providers?"), OTHER_WORK_ZH = /設計師|行銷|業務|美編|剪輯/;
 /** Words that say a posting without a kind is still part-time or contract work. */
 const PART_TIME = word("part[- ]time", "contract(?:or|ors)?", "freelancers?", "freelance"), PART_TIME_ZH = /兼職|兼职|接案|外包|外發/;
-/** A way of working that rules a remote part-time job out wherever it is open to. */
-const NOT_REMOTE_PART_TIME = word("full[- ]time", "on-?site", "hybrid", "jlpt");
+/** What rules a job out wherever it is open to, and what does unless the office is in Taiwan. */
+const NEVER = word("full[- ]time", "jlpt"), IN_OFFICE = word("on-?site", "hybrid"), IN_TAIWAN = word("taiwan", "taipei");
 /** A place that makes working from Taiwan unlikely, unless the listing also names an open one. */
 const UNLIKELY = word("india", "pakistan", "bangladesh", "bengaluru", "bangalore", "hyderabad", "mumbai", "pune", "chennai", "nigeria", "philippines", "romania", "poland", "brazil", "us only", "uk only", "eu only");
 const OPEN_PLACE = word("worldwide", "anywhere", "global", "taiwan", "taipei", "apac", "asia"), OPEN_PLACE_ZH = /台灣|臺灣|台北|臺北/;
@@ -63,10 +63,14 @@ export function similarKey(r: Of<"id" | "source" | "title" | "company" | "descri
   if (opening.length < 60) return `#${r.id}`;
   return [r.source, squash(r.company ?? ""), jobName(r.title), opening].join("\n");
 }
-/** The title up to its field or city. A leading tag is dropped, and a single word names no job: the whole title is used. */
+const ROLE = word("engineers?", "developers?", "programmers?", "designers?", "analysts?", "scientists?", "architects?", "managers?", "writers?", "specialists?", "consultants?"), ROLE_ZH = /工程師|工程师|設計師|设计师|分析師|分析师|開發者|开发者/;
+/**
+ * The title up to its field or city, when that part names a role; otherwise the whole title. Missing a group
+ * only shows more cards, while a wrong one would skip another job, so anything unclear is not grouped.
+ */
 function jobName(title: string): string {
-  const name = squash(title), head = name.replace(/^(?:[[(（【][^\])）】]*[\])）】]\s*)+/, "").split(/[,(（|｜–—:：]| - /)[0].trim();
-  return /\s/.test(head) || /[^\x00-\x7f]{4}/.test(head) ? head : name;
+  const name = squash(title), head = name.split(/[,(（|｜–—:：]| - /)[0].trim();
+  return ROLE.test(head) || ROLE_ZH.test(head) ? head : name;
 }
 
 /** A title's words without the skills every pick is chosen by ("full-stack" is one skill, not "full" and "stack"). */
@@ -106,7 +110,7 @@ function fit(r: PickRow, s: Settings, now: Date, fresh: Date, avoid: ReadonlySet
   if (OTHER_WORK.test(r.title) || OTHER_WORK_ZH.test(r.title)) return null;
   if (r.kind === null && !PART_TIME.test(`${r.title} ${r.description ?? ""}`) && !PART_TIME_ZH.test(`${r.title} ${r.description ?? ""}`)) return null;
   const place = `${r.title} ${r.location ?? ""}`;
-  if (NOT_REMOTE_PART_TIME.test(place)) return null;
+  if (NEVER.test(place) || (IN_OFFICE.test(place) && !IN_TAIWAN.test(place) && !OPEN_PLACE_ZH.test(place))) return null;
   if (UNLIKELY.test(place) && r.taiwanEligible !== true && !OPEN_PLACE.test(place) && !OPEN_PLACE_ZH.test(place)) return null;
   if ([...titleWords(r.title)].some((w) => avoid.has(w))) return null;
   const usd = payUsd(r);
@@ -137,7 +141,11 @@ function explain(r: PickRow, s: Settings, day: Date): Pick {
 
 /** 00:00 today in Taiwan. */
 const startOfDay = (now: Date) => new Date(Math.floor((now.getTime() + TAIPEI_MS) / DAY_MS) * DAY_MS - TAIPEI_MS);
-const actedAt = (r: PickRow) => (r.feedback !== "neutral" ? r.feedbackAt : r.appliedAt);
+/** When the person acted on it: a save or skip, and the day they applied (editing the record later does not move it). */
+const actedAt = (r: PickRow): number[] => [
+  ...(r.feedback !== "neutral" && r.feedbackAt ? [r.feedbackAt.getTime()] : []),
+  ...(r.appliedOn ? [Date.parse(`${r.appliedOn}T00:00:00+08:00`)] : []),
+];
 
 /**
  * Today's picks still to handle, and how many of today's were handled. One job per group of similar postings;
@@ -153,9 +161,9 @@ export function choosePicks(rows: readonly PickRow[], s: Settings, now: Date): {
     else groups.set(key, [r]);
   }
   const chosen = [...groups.values()].flatMap((group) => {
-    const acted = group.flatMap((r) => actedAt(r)?.getTime() ?? []);
+    const acted = group.flatMap(actedAt);
     if (acted.some((at) => at < today)) return [];
-    const best = group.flatMap((row) => { const score = fit(row, s, actedAt(row) ? startOfDay(now) : now, endOfDay, avoid); return score === null ? [] : [{ row, score }]; })
+    const best = group.flatMap((row) => { const score = fit(row, s, actedAt(row).length ? startOfDay(now) : now, endOfDay, avoid); return score === null ? [] : [{ row, score }]; })
       .sort((a, b) => b.score - a.score || b.row.firstSeenAt.getTime() - a.row.firstSeenAt.getTime() || b.row.id - a.row.id)[0];
     return best ? [{ ...best, handled: acted.length > 0 }] : [];
   }).sort((a, b) => b.score - a.score || b.row.firstSeenAt.getTime() - a.row.firstSeenAt.getTime() || b.row.id - a.row.id).slice(0, PICKS);
@@ -178,7 +186,7 @@ export async function readPickRows(db: PgDb, now: Date): Promise<PickRow[]> {
     category: listings.category, categoryScore: listings.categoryScore, hardExcluded: listings.hardExcluded, confirmedBase: listings.confirmedBase,
     fixedTwdMax: listings.fixedTwdMax, publishedAt: listings.publishedAt, deadlineAt: listings.deadlineAt, goneAt: listings.goneAt,
     feedback: listingFeedback.state, feedbackAt: listingFeedback.updatedAt, skipReason: listingFeedback.skipReason,
-    appliedAt: listingApplications.updatedAt, eligible: sql<boolean>`coalesce(${recent}, false)`,
+    appliedOn: listingApplications.appliedOn, eligible: sql<boolean>`coalesce(${recent}, false)`,
   }).from(listings).leftJoin(listingFeedback, eq(listingFeedback.listingId, listings.id)).leftJoin(listingApplications, eq(listingApplications.listingId, listings.id))
     .where(and(eq(listings.opportunityType, "job"), inArray(listings.id, union(
       db.select({ id: listings.id }).from(listings).where(recent),
@@ -187,6 +195,6 @@ export async function readPickRows(db: PgDb, now: Date): Promise<PickRow[]> {
     ))));
   return rows.flatMap(({ goneAt, ...r }) => {
     const row = { ...r, feedback: r.feedback ?? "neutral" } as PickRow;
-    return goneAt === null || actedAt(row) ? [row] : [];
+    return goneAt === null || actedAt(row).length ? [row] : [];
   });
 }
