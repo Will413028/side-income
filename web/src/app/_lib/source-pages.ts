@@ -5,7 +5,7 @@ import { ingestSourceFromPages, MAX_PAYLOAD_BYTES, parseRecordedPages } from "@/
 import { NO_STORE, readCapped } from "./guard";
 
 // The pages of a source that blocks the VM, read on a residential host and posted here by a script (opportunity
-// types plan step 6f). Tailscale decides who reaches the app, as for every write. No page posts to it, so a
+// types plan step 6f). Tailscale decides who reaches the app. No page posts to it, so a
 // request with the headers a browser adds to every POST is refused, this site's own included; JSON only, which
 // another site could not send without a preflight either. One fixed source: nothing else can be fed this way.
 

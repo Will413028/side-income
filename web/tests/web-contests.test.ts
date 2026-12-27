@@ -1,15 +1,12 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { renderToStaticMarkup } from "react-dom/server";
 import { sql } from "drizzle-orm";
 import type { PgDb } from "@/db/pg/client";
 import { intakeListings, listingBy } from "@/modules/listings/public";
 import { NotFound } from "@/platform/errors";
 import { listContests, listingDetail, listJobs, listQuery, writeFeedback } from "@/services/pages";
-import { ContestDetail, ContestList, Shell } from "@/app/_lib/views";
 import { freshPg } from "./helpers/pg";
 
-// Opportunity types plan step 5: the contest tab, a contest's detail and feedback on the route keyed by
-// listing id, and a listing of a type this image does not know.
+// Opportunity types plan step 5: the contest list, a contest's detail and feedback keyed by listing id, and a listing of a type this image does not know.
 
 const now = new Date("2026-11-21T02:00:00Z");
 const contest = (id: string, changes: Record<string, unknown> = {}) => ({
@@ -45,35 +42,6 @@ describe("contest tab", () => {
     expect((await listContests(db, now, "all", 1)).contests.map((c) => [c.contest.title, c.state]).at(-1)).toEqual(["Hackathon past", "expired"]);
     expect((await listJobs(db, now, "all", 1)).jobs.map((j) => j.job.title)).toEqual(["Backend API contractor"]);
   });
-
-  it("shows unknown prize, deadline and place as unknown, and marks an invite-only contest", async () => {
-    const html = renderToStaticMarkup(<ContestList data={await listContests(db, now, "candidates", 1)} />);
-    expect(html).toContain("獎金待確認");
-    expect(html).toContain("截止日待確認");
-    expect(html).toContain("地點待確認");
-    expect(html).toContain("僅限受邀");
-    expect(html).toContain("$10,000");
-    expect(html).toContain("截止 2027-01-15");
-    expect(html).toContain("Taipei, Taiwan");
-    expect(html).not.toContain("Backend API contractor");
-    expect(html).toContain(`href="/?type=contest&amp;view=saved"`);
-    expect(renderToStaticMarkup(<Shell active="contests"><p /></Shell>)).toContain(`<a href="/?type=contest" class="nav-active">競賽清單</a>`);
-  });
-});
-
-it("shows a deadline with a time in Taiwan time, across the date line of UTC, and a date-only one as given", async () => {
-  await intakeListings(db, "devpost", [contest("timed", { deadline: { kind: "instant", at: "2026-12-31T16:30:00.000Z" } })], "page", now, { opportunityType: "contest" });
-  const html = renderToStaticMarkup(<ContestList data={await listContests(db, now, "candidates", 1)} />);
-  expect(html).toContain("<span>截止 2027-01-01 00:30 台灣時間</span>");
-  expect(html).toContain("<span>截止 2027-01-15</span>");
-});
-
-describe("contest card", () => {
-  it("offers skip on the card, returning to the contest list", async () => {
-    const html = renderToStaticMarkup(<ContestList data={await listContests(db, now, "candidates", 1)} />);
-    expect(html).toContain('name="value" value="skipped"');
-    expect(html).toContain('name="back" value="/?type=contest&amp;view=candidates"');
-  });
 });
 
 describe("contest detail and feedback", () => {
@@ -82,13 +50,6 @@ describe("contest detail and feedback", () => {
     const detail = await listingDetail(db, now, id);
     if (detail.type !== "contest") throw new Error("not a contest");
     expect(detail.contest).toMatchObject({ state: "open", candidate: null, feedback: "neutral", token: "0" });
-    const html = renderToStaticMarkup(<ContestDetail contest={detail.contest} />);
-    expect(html).toContain("僅限受邀");
-    expect(html).toContain(`action="/jobs/${id}/feedback"`);
-    expect(html).toContain("<dt>報名截止</dt><dd>待確認</dd>");
-    const closing = { ...detail.contest, contest: { ...detail.contest.contest, registration_closes_at: "2026-12-06T23:59:00.000Z" } };
-    expect(renderToStaticMarkup(<ContestDetail contest={closing} />)).toContain("<dt>報名截止</dt><dd>2026-12-07 07:59 台灣時間</dd>");
-    expect(html).toContain(`href="https://soon.devpost.com/"`);
     await writeFeedback(db, [{ id: Number(id), token: detail.contest.token, state: "interested" }], now);
     expect((await listContests(db, now, "saved", 1)).contests.map((c) => c.contest.title)).toEqual(["Hackathon soon"]);
     expect((await listJobs(db, now, "saved", 1)).jobs).toEqual([]);

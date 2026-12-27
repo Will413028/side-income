@@ -50,11 +50,11 @@ tailscale serve --bg --https=<port> http://127.0.0.1:3347
 tailscale serve status
 ```
 
-Choose an HTTPS port no other service on the VM's Serve config uses (check `tailscale serve status` first). Serve keeps the setting across restarts. The guard in `web/src/app/_lib/guard.ts` works behind Serve unchanged (plan, spike 1).
+Choose an HTTPS port no other service on the VM's Serve config uses (check `tailscale serve status` first). Serve keeps the setting across restarts. Serve is there for the Unstop import, but it forwards every route: any device on the tailnet can also read and write `/api/*`, without a credential. The pages are another project's, over the `api` network.
 
 ## Checks
 
 - `compose ps`: `db` and `web` healthy (`web`'s healthcheck calls `/healthz`, which only checks Postgres).
 - From another tailnet machine: `curl -fsS https://<vm>.<tailnet>.ts.net:<port>/healthz`.
 - `ss -ltnp`: 3347 listens on 127.0.0.1 only.
-- Every page reads Postgres: `/`, `/jobs/<id>` and `/settings` since step 3c, `/sources` since step 6.
+- `curl -fsS http://127.0.0.1:3347/api/settings` on the VM reads Postgres.

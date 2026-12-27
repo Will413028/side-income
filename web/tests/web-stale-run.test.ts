@@ -1,10 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { renderToStaticMarkup } from "react-dom/server";
 import { sql } from "drizzle-orm";
 import type { PgDb } from "@/db/pg/client";
 import { runs, runSources } from "@/db/pg/schema";
 import { runStale, sourcesPage, STALE_RUN_HOURS } from "@/services/pages";
-import { SourcesTable, StaleLine } from "@/app/_lib/views";
 import { freshPg } from "./helpers/pg";
 
 // Plan step 6b: the listing page and /sources say so when no source has been read successfully for over 26
@@ -21,7 +19,6 @@ const day = async (localDate: string, status: "succeeded" | "failed" | "running"
   const [r] = await db.insert(runs).values({ localDate, status, startedAt: sources[0]?.[2] ?? finished }).returning({ id: runs.id });
   for (const [source, s, at] of sources) await db.insert(runSources).values({ runId: r!.id, source, status: s, finishedAt: at });
 };
-const STALE = "每日收案最近一次成功讀取來源已超過 26 小時";
 
 describe("stale run notice", () => {
   it("uses a 26-hour threshold", () => expect(STALE_RUN_HOURS).toBe(26));
@@ -40,21 +37,10 @@ describe("stale run notice", () => {
     expect(await runStale(db, hours(27))).toEqual({ lastSuccessAt: finished.toISOString() });
   });
 
-  it("renders only when stale, on /sources and as the line the listing page shows", async () => {
-    await day("2026-11-16", "succeeded", [["jobicy", "ok", finished]]);
-    expect(renderToStaticMarkup(<SourcesTable data={await sourcesPage(db, hours(25))} />)).not.toContain(STALE);
-    expect(renderToStaticMarkup(<SourcesTable data={await sourcesPage(db, hours(27))} />)).toContain(STALE);
-    expect(renderToStaticMarkup(<StaleLine stale={await runStale(db, hours(25))} />)).toBe("");
-    expect(renderToStaticMarkup(<StaleLine stale={await runStale(db, hours(27))} />)).toContain(STALE);
-    await db.execute(sql`truncate runs cascade`);
-    expect(renderToStaticMarkup(<SourcesTable data={await sourcesPage(db, hours(0))} />)).toContain("還沒有成功讀取過任何來源");
-  });
-
   it("does not take an external source's read for the schedule's, and says when one stopped arriving", async () => {
     await day("2026-11-16", "succeeded", [["unstop", "ok", hours(0)]]);
     expect(await runStale(db, hours(1))).toEqual({ lastSuccessAt: null });
     const row = async (h: number) => (await sourcesPage(db, hours(h))).sources.find((s) => s.source === "unstop");
     expect([(await row(25))?.overdue, (await row(27))?.overdue]).toEqual([false, true]);
-    expect(renderToStaticMarkup(<SourcesTable data={await sourcesPage(db, hours(27))} />)).toContain("超過一天沒有收到");
   });
 });

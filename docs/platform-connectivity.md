@@ -10,7 +10,7 @@
 
 - 每日收案的來源共 25 個：來源目錄（`web/src/modules/collection/source-catalog.ts`）裡有 connector 且沒有停用原因的那些。其中 6 個是信件來源（出任務、LinkedIn、Cake、104、Talent.com、Glassdoor），經 Resend Receiving 讀取；其餘 19 個讀公開 API、RSS 或頁面。
 - **PTT SOHO、PTT CodeJob 已停用**：Vercel 出口對 PTT 取得 403 challenge，依規則不繞過（遷移計畫 D12）。歷史資料保留。新系統（VM 出口，一般請求可讀）在 2026-11-16 計畫步驟 8a 重新接上，切換後才是正式收案。
-- 來源目錄另有 5 個沒有 connector 的名稱（FlexJobs、Remoters、Toptal、Guru、Indeed），在 `/sources` 顯示「尚未接通」。目錄共 32 個名稱，不是 61 平台全清單。
+- 來源目錄另有 5 個沒有 connector 的名稱（FlexJobs、Remoters、Toptal、Guru、Indeed），在來源狀態顯示「尚未接通」。目錄共 32 個名稱，不是 61 平台全清單。
 - 其餘 33 項未接每日，1111 由使用者排除。
 
 切換後的每日執行（遷移計畫步驟 13 驗收，2026-11-13 查正式資料庫的狀態與計數）：
@@ -20,7 +20,7 @@
 | 11-06 | ok 20、partial 2（Freelancer、We Work Remotely）、failed 3（LinkedIn、Talent.com、Arbeitnow） |
 | 11-07 到 11-13 | 每天 ok 18–19、failed 3–4：同樣三個來源，11-07 另加台灣就業通 |
 
-這三個來源各自失敗的原因尚未逐一查明，本頁不推定。最新狀態看網頁 `/sources`，或正式資料庫的 `source_health` 與 `daily_runs`；不以排程有跑推定來源完整。
+這三個來源各自失敗的原因尚未逐一查明，本頁不推定。最新狀態看 `GET /api/sources`，或正式資料庫的 `source_health` 與 `daily_runs`；不以排程有跑推定來源完整。
 
 ## 各來源的讀取限制（2026-09-30 逐來源核對）
 
@@ -41,7 +41,7 @@ Arbeitnow：官方`.com` API第11頁回傳的next主機是`.nl`。connector只�
 
 ## 全清單驗收對帳 — 更新至 2026-09-30
 
-依 platform-research 四張逐站表逐列對帳：台灣14＋海外21＋人才12＋其他14＝61。以下分類互斥；25項每日收案、2項停用（PTT）、33項未接每日、1項使用者排除。各列的帳號與通知證據是2026-09-30的核對結果；最新健康狀態以`/sources`為準。
+依 platform-research 四張逐站表逐列對帳：台灣14＋海外21＋人才12＋其他14＝61。以下分類互斥；25項每日收案、2項停用（PTT）、33項未接每日、1項使用者排除。各列的帳號與通知證據是2026-09-30的核對結果；最新健康狀態以`GET /api/sources`為準。
 
 | 狀態／數量 | 全部對應平台 | 尚缺的完成證據／下一步 |
 |---|---|---|

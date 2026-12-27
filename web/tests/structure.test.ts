@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 
@@ -23,15 +23,11 @@ describe("source layout", () => {
   });
 });
 
-// Plan step 11: pages render on the server; a client component ("use client") ships to the browser,
-// so it must not import server code (services, db, modules, platform) or read the environment.
-describe("client components", () => {
-  it("import nothing of the server", () => {
-    const root = path.resolve(import.meta.dirname, "../src");
-    const files = (readdirSync(root, { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f)).map((f) => path.join(root, f));
-    const client = files.filter((f) => /^\s*["']use client["']/.test(readFileSync(f, "utf8")));
-    expect(client.length).toBeGreaterThan(0);
-    const offending = client.filter((f) => /from\s+["']@\/(services|db|modules|platform)\b|process\.env/.test(readFileSync(f, "utf8")));
-    expect(offending).toEqual([]);
+// Another project's site shows this data (2026-12-27): a page here would be a second place to keep right.
+describe("app", () => {
+  it("has route handlers only, no pages", () => {
+    const files = readdirSync(path.resolve(import.meta.dirname, "../src/app"), { recursive: true }) as string[];
+    expect(files.filter((f) => path.basename(f) === "route.ts").length).toBeGreaterThan(0);
+    expect(files.filter((f) => /\.(tsx|jsx|css)$/.test(f))).toEqual([]);
   });
 });
