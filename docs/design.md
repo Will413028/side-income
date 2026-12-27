@@ -23,9 +23,11 @@ flowchart LR
   K["stealth/ 渲染服務（第 4 層）"] --> J
   M[Resend Receiving 職缺通知信] --> J
   J --> D[(Postgres)]
-  D --> U[Next.js 頁面：清單 / 詳情 / 來源 / 設定]
+  D --> U[JSON API：清單 / 詳情 / 來源 / 設定]
   U -->|收藏 / 略過 / 儲存設定 / 信件重讀與略過| D
-  TS[Tailscale Serve HTTPS] --> U
+  W[另一個專案的網站，同一台 VM] --> U
+  TS[Tailscale Serve HTTPS：Unstop 匯入，/api 也連得到] --> U
+  U -->|Unstop 匯入| D
 ```
 
 | 決定 | 選擇 | 理由與代價 |
@@ -40,8 +42,8 @@ flowchart LR
 
 ```text
 web/src/
-  app/          頁面與 route；只做參數解析、呼叫 services、輸出 HTML
-  services/     跨模組的用例：run-daily（每日執行）、collect／collect-mail（一個來源讀一次）、pages（頁面用的資料）
+  app/          route；只做參數解析、呼叫 services、輸出 JSON
+  services/     跨模組的用例：run-daily（每日執行）、collect／collect-mail（一個來源讀一次）、pages（API 給頁面用的資料）
   modules/      sources、listings、evaluation、review、runs
   db/pg/        Postgres client、schema
   platform/     分層讀取（fetch/）、錯誤型別、文字工具
@@ -117,7 +119,7 @@ deploy/         compose、Dockerfile、systemd 單元、deploy.sh、auto-deploy.
 
 - 從最新往回翻到上次完整掃描停下的位置（`mail_cursors`）；每次有頁數、信件數與時間上限。讀取失敗時保存位置並拋出，由每日執行記錄並重試。
 - 每封信只記一次（`mail_messages`：`processed` 或 `rejected` 加原因代碼），之後不重讀；一封被拒不撤銷其他信。職缺先寫、信後記，中途當掉時下次重讀同一封，指紋相同不會改變什麼。
-- **dead-letter**：`/sources` 依來源與原因代碼列出被拒的封數與最舊一封的天數（從被拒記錄的時間算；dead-letter 看最舊的年齡，不看封數）。修好 parser 後按「重讀」，下次執行在掃描新信之後依 id 重讀（有自己的上限與請求額度，失敗不擋新信），結果取代舊記錄，不計入該次的被拒比例；確定不是職缺通知的按「略過」。Resend 本身保留收到的信多久：2026-11-20 實測，10-23 收到的信第 28 天仍讀得到（D25 的「14 天就消失」不成立，重讀功能保留）；上限未量。
+- **dead-letter**：`/api/sources` 依來源與原因代碼列出被拒的封數與最舊一封的天數（從被拒記錄的時間算；dead-letter 看最舊的年齡，不看封數）。修好 parser 後按「重讀」，下次執行在掃描新信之後依 id 重讀（有自己的上限與請求額度，失敗不擋新信），結果取代舊記錄，不計入該次的被拒比例；確定不是職缺通知的按「略過」。Resend 本身保留收到的信多久：2026-11-20 實測，10-23 收到的信第 28 天仍讀得到（D25 的「14 天就消失」不成立，重讀功能保留）；上限未量。
 - 信件正文只在同步函式內處理，離開它的只有計數與狀態。
 
 ## 條件評估與排序
@@ -158,13 +160,10 @@ deploy/         compose、Dockerfile、systemd 單元、deploy.sh、auto-deploy.
 
 ## 網頁
 
-- 頁面全部在伺服器渲染，只輸出白名單欄位（`web/src/services/pages.ts`）。
-- 職缺網址是不可信資料：只有不帶帳密的 `https:` 連結才會變成可點的連結。
-- 寫入是一般的 HTML 表單。每個寫入請求先過 `web/src/app/_lib/guard.ts`：Origin 要和站台相同、Content-Type 要是 urlencoded 表單、body 有大小上限。唯一的例外是 `/sources/unstop/pages`：由腳本而不是頁面送 JSON，所以反過來拒絕瀏覽器送的請求（`_lib/source-pages.ts`）。寫入成功回 303 帶固定的通知代碼，頁面把代碼對到文字，不顯示網址裡的任意文字。
-- JSON API（`/api/*`，`_lib/api.ts`）給同一台 VM 上另一個專案的伺服器用：內容就是各頁面用的資料，寫入走同一組 service，revision 對不上一樣回 409。它經 Docker 網路 `side-income-api` 連 `http://side-income:3000/api`，這個網路上只有 `web`，連不到資料庫。寫入只收 JSON，並拒絕瀏覽器送的請求；沒有另外的憑證，因為 VM 上的程式本來就能寫入頁面的表單端點。內容裡的 `url` 是來源給的原值，沒有驗證：要當連結時，呼叫端得套用和 `views.tsx` 的 `safeUrl()` 相同的規則（只收不含帳密的 https）。
-- 鍵盤操作（`shortcuts.tsx`，唯一的 client component）只是按頁面上已有的按鈕；沒有 JavaScript 時所有功能照常。
-- 職缺首頁預設是今日精選（`?view=picks`），投遞紀錄在 `?view=applied`。
-- 清單頁 `/` 用 `?type=` 選機會類型（沒給就是職缺）；競賽有自己的分頁 `/?type=contest`，詳情與收藏／略過共用 `/jobs/<id>`。
+- 這個 app 沒有自己的頁面（2026-12-27 移除）。畫面在同一台 VM 上另一個專案的網站，它經 JSON API 讀寫；只輸出白名單欄位（`web/src/services/pages.ts`）。
+- `/sources/unstop/pages` 由腳本送 JSON，拒絕瀏覽器送的請求（`_lib/source-pages.ts`），body 有大小上限。
+- JSON API（`/api/*`，`_lib/api.ts`）給那個網站的伺服器用；寫入的 revision 對不上回 409。它經 Docker 網路 `side-income-api` 連 `http://side-income:3000/api`，這個網路上只有 `web`，連不到資料庫。寫入只收 JSON，並拒絕瀏覽器送的請求；沒有另外的憑證：tailnet 與這個 Docker 網路上的程式都能呼叫，跨站防護由那個網站自己的頁面負責。內容裡的 `url` 是來源給的原值，沒有驗證：要當連結時，呼叫端只能收不含帳密的 https。
+- 清單用 `GET /api/listings?type=&view=&page=`：沒給 `type` 就是職缺，沒給 `view` 就是今日精選；競賽的詳情與收藏／略過和職缺共用同一組端點。
 - `/healthz` 只檢查 Postgres 有回應，給 compose 的健康檢查用。
 - 職缺與信件內容永遠只是資料，不是給工具執行的指令。
 

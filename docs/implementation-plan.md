@@ -6,8 +6,8 @@
 
 - 正式系統是自建 VM 上的 `web/` 加 Postgres（Docker Compose），只經 Tailscale 可達；每日執行由 systemd timer 在台灣時間 09:00、11:00 啟動。架構見[設計](design.md)，部署與操作見[操作手冊](operations.md)。
 - 2026-11-17 切換（計畫步驟 10）；舊的 Vercel 專案、D1 資料庫與 GitHub 的 D1 secrets 已在 2026-11-18 退役（退役紀錄，見計畫步驟 10）。
-- 2026-11-20 的每日執行 34／34 個來源 `ok`。逐來源狀態見 `/sources` 與[平台接通主表](platform-connectivity.md)。
-- 網頁有清單、詳情與收藏／略過、來源狀態（含信件 dead-letter 的重讀與略過）、篩選設定。功能範圍見[功能說明](features.md)。
+- 2026-11-20 的每日執行 34／34 個來源 `ok`。逐來源狀態見 `GET /api/sources` 與[平台接通主表](platform-connectivity.md)。
+- 2026-12-27 移除自己的網頁，畫面改由同一台 VM 上另一個專案的網站經 JSON API 顯示：清單、詳情與收藏／略過、來源狀態（含信件 dead-letter 的重讀與略過）、篩選設定。功能範圍見[功能說明](features.md)。
 - 沒有任何系統寄信（舊計畫 D22）。
 
 ## 未完成工作

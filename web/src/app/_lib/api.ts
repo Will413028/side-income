@@ -7,8 +7,8 @@ import { deleteApplication, listApplied, listContests, listingDetail, listJobs, 
 import { BODY_LIMIT, NO_STORE, readCapped } from "./guard";
 import { withPageLog } from "./page-log";
 
-// The JSON API: what the pages show and write, for another server on the VM (the `api` network of deploy/compose.yaml)
-// that renders it in its own pages. It answers with the services' own views, and its writes are the pages' writes.
+// The JSON API, for another server on the VM (the `api` network of deploy/compose.yaml) that renders it in its own
+// pages: this app has none. It answers with the services' own views.
 // A write is for a server, never a page: a request with the headers a browser adds to every POST is refused, this
 // site's own included, and another site could not send JSON without a preflight either. That server checks its own pages.
 
@@ -16,7 +16,7 @@ export type ApiDeps = { db: () => PgDb; now: () => Date };
 type Body = Record<string, unknown>;
 
 const STATES: readonly FeedbackState[] = ["neutral", "interested", "skipped"];
-const MAX_ITEMS = 50; // a list page's cards, as for the pages' own forms
+const MAX_ITEMS = 50; // a list page's cards
 
 const answer = (status: number, body: unknown) => Response.json(body, { status, headers: NO_STORE });
 
@@ -34,7 +34,7 @@ async function run(route: string, call: () => Promise<unknown>): Promise<Respons
   }
 }
 
-/** One page of a list as `/` shows it: `list` holds the view of its `type` and `view`. */
+/** One page of a list: `list` holds the view of its `type` and `view`. */
 export function readList(url: string, deps: ApiDeps): Promise<Response> {
   return run("GET /api/listings", async () => {
     const { type, view, page } = listQuery(Object.fromEntries(new URL(url).searchParams));
